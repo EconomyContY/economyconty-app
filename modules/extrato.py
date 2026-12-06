@@ -134,43 +134,18 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                 else:
                     dt_inicio, dt_fim = primeiro_dia_mes, hoje
                     
-        f_sub1, f_sub2, f_sub3, f_sub_bco, f_sub4 = st.columns([0.85, 0.95, 1.25, 1.05, 1.25], vertical_alignment="bottom")
+        f_sub1, f_sub2, f_sub3, f_sub4 = st.columns([0.9, 1.0, 1.3, 1.4], vertical_alignment="bottom")
         with f_sub1:
             filtro_status = st.selectbox("Status:", ["Todos", "Pago", "Pendente"], index=0, key="filtro_extrato_status")
         with f_sub2:
             filtro_tipo = st.selectbox("Tipo:", ["Todos", "Despesa", "Receita", "Outras Receitas", "Resgate de Investimento"], index=0, key="filtro_extrato_tipo")
         with f_sub3:
             opcoes_filtro_sub = ["Todas as Categorias"] + sorted(list(df['subcategoria'].dropna().unique())) if 'subcategoria' in df.columns else ["Todas as Categorias"]
-            if st.session_state.get("filtro_extrato_subcat") not in opcoes_filtro_sub:
-                st.session_state["filtro_extrato_subcat"] = "Todas as Categorias"
             filtro_subcat = st.selectbox("🏷️ Categoria (Ícone):", opcoes_filtro_sub, index=0, key="filtro_extrato_subcat")
-        with f_sub_bco:
-            opcoes_filtro_banco = ["Todos"] + sorted(list(df['banco'].dropna().astype(str).unique())) if 'banco' in df.columns else ["Todos"]
-            if st.session_state.get("filtro_extrato_banco") not in opcoes_filtro_banco:
-                st.session_state["filtro_extrato_banco"] = "Todos"
-            filtro_banco = st.selectbox("🏦 Conta / Cartão:", opcoes_filtro_banco, index=0, key="filtro_extrato_banco")
         with f_sub4:
             filtro_busca = st.text_input("🔍 Busca por texto:", placeholder="Descrição, categoria ou banco...", key="filtro_extrato_busca")
             
         st.markdown("</div>", unsafe_allow_html=True)
-
-        if st.session_state.get("atalho_grafico_ativo"):
-            rot_at = st.session_state.get("atalho_grafico_ativo")
-            col_b_at1, col_b_at2, col_b_at3 = st.columns([2.6, 1.1, 1.1], vertical_alignment="center")
-            with col_b_at1:
-                st.info(f"🎯 **Filtro aplicado a partir do Gráfico do Painel Principal:** `{rot_at}` — Edite qualquer lançamento na tabela abaixo e clique em **Salvar Alterações**.")
-            with col_b_at2:
-                if st.button("🔄 Limpar Filtro do Gráfico", use_container_width=True, key="btn_limpar_atalho_graf_com"):
-                    st.session_state.pop("atalho_grafico_ativo", None)
-                    st.session_state["filtro_extrato_subcat"] = "Todas as Categorias"
-                    st.session_state["filtro_extrato_banco"] = "Todos"
-                    st.session_state["filtro_extrato_busca"] = ""
-                    st.rerun()
-            with col_b_at3:
-                if st.button("⬅️ Voltar ao Painel Principal", type="primary", use_container_width=True, key="btn_voltar_painel_graf_com"):
-                    st.session_state.pop("atalho_grafico_ativo", None)
-                    st.session_state["nav_redirect_menu"] = "🏠 Painel Principal"
-                    st.rerun()
         
         # Aplicar filtros
         col_data_alvo = 'data_pagamento_dt' if campo_base == "Data do Pagamento" else 'data_vencimento_dt'
@@ -187,9 +162,6 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
 
         if filtro_subcat != "Todas as Categorias" and 'subcategoria' in df_filtrado.columns:
             df_filtrado = df_filtrado[df_filtrado['subcategoria'] == filtro_subcat]
-
-        if filtro_banco != "Todos" and 'banco' in df_filtrado.columns:
-            df_filtrado = df_filtrado[df_filtrado['banco'] == filtro_banco]
             
         if filtro_busca:
             termo = filtro_busca.lower()
@@ -304,8 +276,7 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                     "Necessidade (50%)",
                     "Desejo (30%)",
                     "Investimento (20%)",
-                    "Renda (Não se aplica)",
-                    getattr(database, "CATEGORIA_SEM_CLASSIFICACAO", "Sem Classificação (Fatura Cartão)")
+                    "Renda (Não se aplica)"
                 ]
                 opcoes_tipos_ed = ["Despesa", "Receita", "Outras Receitas", "Resgate de Investimento", "Informativo"]
 

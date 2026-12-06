@@ -256,4 +256,3 @@ def render_sonhos(user_id, nome_usuario="", manu_face_b64=""):
                         st.rerun()
 
     render_footer_economyconty()
-
