@@ -1188,8 +1188,56 @@ menu = st.session_state.get("nav_menu_comercial", "✍️ Lançamentos")
 user_id = st.session_state.user_id
 nome_usuario = st.session_state.nome_usuario
 
-# --- BARRA DE ACESSO RÁPIDO NO TOPO DA TELA (FACILITA O ACESSO MESMO COM O MENU LATERAL FECHADO) ---
-cols_top_nav = st.columns([1.1, 0.9, 0.95, 1.1, 0.95, 1.15, 0.95, 0.95, 0.85, 0.9])
+# --- BARRA DE ACESSO RÁPIDO COMPACTA EM 1 LINHA (MOBILE + DESKTOP: SEM EMPILHAR NO CELULAR) ---
+st.html("""
+<style>
+.st-key-nav_topo_mobile_bar {
+    margin-bottom: 4px !important;
+}
+.st-key-nav_topo_mobile_bar [data-testid="stButtonGroup"] > div {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    gap: 6px !important;
+    padding: 2px 2px 6px 2px !important;
+    scrollbar-width: thin !important;
+    scrollbar-color: rgba(212, 175, 55, 0.45) transparent !important;
+}
+.st-key-nav_topo_mobile_bar [data-testid="stButtonGroup"] button {
+    flex: 0 0 auto !important;
+    white-space: nowrap !important;
+    border-radius: 10px !important;
+    padding: 6px 13px !important;
+    min-height: 36px !important;
+    font-size: 0.85rem !important;
+    font-weight: 700 !important;
+    background: rgba(14, 54, 70, 0.82) !important;
+    color: #E2EEF0 !important;
+    border: 1px solid rgba(194, 163, 92, 0.35) !important;
+    transition: all 0.16s ease !important;
+}
+.st-key-nav_topo_mobile_bar [data-testid="stButtonGroup"] button:hover {
+    border-color: #FFDE7A !important;
+    color: #FFDE7A !important;
+}
+.st-key-nav_topo_mobile_bar [data-testid="stButtonGroup"] button[kind="pillsActive"],
+.st-key-nav_topo_mobile_bar [data-testid="stButtonGroup"] button[aria-pressed="true"] {
+    background: linear-gradient(135deg, #FFDE7A 0%, #D4AF37 60%, #B88928 100%) !important;
+    color: #041418 !important;
+    border-color: #FFDE7A !important;
+    box-shadow: 0 4px 14px rgba(212, 175, 55, 0.42) !important;
+}
+@media (max-width: 768px) {
+    .main .block-container {
+        padding-top: 2.2rem !important;
+        padding-left: 0.75rem !important;
+        padding-right: 0.75rem !important;
+    }
+}
+</style>
+""")
+
 ATALHOS_TOPO = [
     ("✍️ Caixinhas", "✍️ Lançamentos"),
     ("🪙 Painel", "🏠 Painel Principal"),
@@ -1202,16 +1250,48 @@ ATALHOS_TOPO = [
     ("📖 Guia", "📖 Guia de Como Usar"),
     ("⚙️ Config.", "⚙️ Minha Conta"),
 ]
-for idx_tn, (lbl_tn, dest_tn) in enumerate(ATALHOS_TOPO):
-    with cols_top_nav[idx_tn]:
-        if st.button(
-            lbl_tn,
-            key=f"top_quick_nav_{dest_tn}",
-            use_container_width=True,
-            type="primary" if menu == dest_tn else "secondary"
-        ):
-            st.session_state["nav_menu_comercial"] = dest_tn
+_mapa_lbl_dest = {lbl: dest for lbl, dest in ATALHOS_TOPO}
+_mapa_dest_lbl = {dest: lbl for lbl, dest in ATALHOS_TOPO}
+_lbl_atual = _mapa_dest_lbl.get(menu, "✍️ Caixinhas")
+
+with st.container(key="nav_topo_mobile_bar"):
+    if hasattr(st, "pills"):
+        _escolha_pill = st.pills(
+            "Navegação Rápida",
+            options=[lbl for lbl, _ in ATALHOS_TOPO],
+            default=_lbl_atual,
+            selection_mode="single",
+            label_visibility="collapsed",
+            key=f"pills_nav_com_{menu}"
+        )
+        if _escolha_pill and _mapa_lbl_dest.get(_escolha_pill) and _mapa_lbl_dest[_escolha_pill] != menu:
+            st.session_state["nav_menu_comercial"] = _mapa_lbl_dest[_escolha_pill]
+            st.session_state["_scroll_top_com"] = True
             st.rerun()
+    else:
+        cols_top_nav = st.columns([1.1, 0.9, 0.95, 1.1, 0.95, 1.15, 0.95, 0.95, 0.85, 0.9])
+        for idx_tn, (lbl_tn, dest_tn) in enumerate(ATALHOS_TOPO):
+            with cols_top_nav[idx_tn]:
+                if st.button(lbl_tn, key=f"top_quick_nav_{dest_tn}", use_container_width=True, type="primary" if menu == dest_tn else "secondary"):
+                    st.session_state["nav_menu_comercial"] = dest_tn
+                    st.session_state["_scroll_top_com"] = True
+                    st.rerun()
+
+# Auto-scroll instantâneo para o topo da nova aba selecionada (praticidade total no celular)
+if st.session_state.get("_ultimo_menu_com") != menu or st.session_state.pop("_scroll_top_com", False):
+    st.session_state["_ultimo_menu_com"] = menu
+    import streamlit.components.v1 as _comp_scroll
+    _comp_scroll.html(
+        """<script>
+        try {
+            var doc = window.parent.document;
+            var mainEl = doc.querySelector('section.main') || doc.querySelector('[data-testid="stAppViewContainer"]');
+            if (mainEl) mainEl.scrollTo({top: 0, behavior: 'instant'});
+            window.parent.scrollTo({top: 0, behavior: 'instant'});
+        } catch(e) {}
+        </script>""",
+        height=0
+    )
 
 # Notificação persistente de evolução de Sonho / Caixinha quando houver aporte recente
 if st.session_state.get("alerta_aporte_sonho"):

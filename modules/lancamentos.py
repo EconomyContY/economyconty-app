@@ -217,316 +217,342 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64=""):
             st.session_state["cx_subcat_selecionada"] = "🏠 Moradia & Contas"
         if "cx_rotulo_curto" not in st.session_state:
             st.session_state["cx_rotulo_curto"] = "Casa & Luz"
+        if "cx_modo_formulario" not in st.session_state:
+            st.session_state["cx_modo_formulario"] = False
 
-        # Abas superiores estilo App de Mercado: DESPESAS | RENDA
-        col_ab_d, col_ab_r, col_ab_guia = st.columns([1.2, 1.2, 1.6], vertical_alignment="center")
-        with col_ab_d:
-            if st.button(
-                "📤 DESPESAS (As 3 Caixinhas: 50% • 30% • 20%)",
-                key="btn_tab_cx_despesas",
-                use_container_width=True,
-                type="primary" if st.session_state["cx_aba_natureza"] == "DESPESAS" else "secondary"
-            ):
-                st.session_state["cx_aba_natureza"] = "DESPESAS"
-                if st.session_state["cx_subcat_selecionada"] not in SUBCATEGORIAS_DESPESAS:
-                    st.session_state["cx_selecionada_503020"] = "Necessidade (50%)"
-                    st.session_state["cx_subcat_selecionada"] = "🏠 Moradia & Contas"
-                    st.session_state["cx_rotulo_curto"] = "Casa & Luz"
-                st.rerun()
-        with col_ab_r:
-            if st.button(
-                "📥 RENDA (Salário, Benefícios & Entradas)",
-                key="btn_tab_cx_renda",
-                use_container_width=True,
-                type="primary" if st.session_state["cx_aba_natureza"] == "RENDA" else "secondary"
-            ):
-                st.session_state["cx_aba_natureza"] = "RENDA"
-                if st.session_state["cx_subcat_selecionada"] not in SUBCATEGORIAS_RECEITAS:
-                    st.session_state["cx_selecionada_503020"] = "Renda (Não se aplica)"
-                    st.session_state["cx_subcat_selecionada"] = "💼 Salário / Pró-Labore"
-                    st.session_state["cx_rotulo_curto"] = "Salário / Pró-Labore"
-                st.rerun()
-        with col_ab_guia:
-            with st.popover("✨ Guia Visual: A Regra das 3 Caixinhas (Manu)", use_container_width=True):
-                st.markdown("##### 📦 Método 50 / 30 / 20 — Organize sua Vida Financeira")
-                g_c1, g_c2 = st.columns(2)
-                if img_capa_b64:
-                    g_c1.image(f"data:image/jpeg;base64,{img_capa_b64}", use_container_width=True)
-                if img_cx1_b64:
-                    g_c2.image(f"data:image/jpeg;base64,{img_cx1_b64}", use_container_width=True)
-                g_c3, g_c4 = st.columns(2)
-                if img_cx2_b64:
-                    g_c3.image(f"data:image/jpeg;base64,{img_cx2_b64}", use_container_width=True)
-                if img_cx3_b64:
-                    g_c4.image(f"data:image/jpeg;base64,{img_cx3_b64}", use_container_width=True)
+        if st.session_state.get("cx_msg_salvo"):
+            st.success(st.session_state.pop("cx_msg_salvo"))
 
-        st.markdown("<div style='height: 8px;'></div>", unsafe_allow_html=True)
+        # ======================================================================
+        # TELA 2 (TELA INTEIRA): FORMULÁRIO DE LANÇAMENTO DO ÍCONE SELECIONADO
+        # ======================================================================
+        if st.session_state.get("cx_modo_formulario"):
+            import streamlit.components.v1 as _comp_sc_form
+            _comp_sc_form.html(
+                """<script>
+                try {
+                    var doc = window.parent.document;
+                    var mainEl = doc.querySelector('section.main') || doc.querySelector('[data-testid="stAppViewContainer"]');
+                    if (mainEl) mainEl.scrollTo({top: 0, behavior: 'instant'});
+                    window.parent.scrollTo({top: 0, behavior: 'instant'});
+                } catch(e) {}
+                </script>""",
+                height=0
+            )
 
-        # Definição das 3 Caixinhas com os ícones circulares coloridos inspirados na referência
-        CAIXINHA_1_ITENS = [
-            {"id": "casa", "nome": "Casa & Luz", "icone": "🏠", "cor": "#F97316", "sub": "🏠 Moradia & Contas", "ex": "Aluguel, Luz, Água, Internet"},
-            {"id": "mercado", "nome": "Compras de Mercado", "icone": "🛒", "cor": "#22C55E", "sub": "🛒 Supermercado & Feira", "ex": "Supermercado, Feira, Padaria"},
-            {"id": "saude", "nome": "Saúde", "icone": "❤️", "cor": "#EF4444", "sub": "💊 Saúde & Farmácia", "ex": "Farmácia, Consultas, Exames"},
-            {"id": "educacao", "nome": "Educação", "icone": "🎓", "cor": "#3B82F6", "sub": "🎓 Educação & Cursos", "ex": "Escola, Faculdade, Cursos"},
-            {"id": "transporte", "nome": "Transporte", "icone": "🚌", "cor": "#2563EB", "sub": "🚗 Transporte & Combustível", "ex": "Combustível, Uber, Seguro"},
-            {"id": "familia", "nome": "Família & Pets", "icone": "👨‍👩‍👧", "cor": "#F59E0B", "sub": "🐾 Pets", "ex": "Família, Cuidados, Pets"},
-            {"id": "impostos", "nome": "Impostos & Contas", "icone": "🏛️", "cor": "#64748B", "sub": "🏛️ Impostos & Taxas", "ex": "IPTU, IPVA, Taxas, DARF"},
-        ]
+            col_voltar_top, col_info_top = st.columns([1.15, 2.85], vertical_alignment="center")
+            with col_voltar_top:
+                if st.button("⬅️ Voltar para as 3 Caixinhas", key="btn_voltar_caixinhas_topo", use_container_width=True, type="secondary"):
+                    st.session_state["cx_modo_formulario"] = False
+                    st.rerun()
 
-        CAIXINHA_2_ITENS = [
-            {"id": "lazer", "nome": "Lazer & Hobbies", "icone": "🎉", "cor": "#14B8A6", "sub": "🎉 Lazer & Entretenimento", "ex": "Passeios, Cinema, Shows, Jogos"},
-            {"id": "cafe", "nome": "Café & Delivery", "icone": "🍴", "cor": "#A855F7", "sub": "🍽️ Alimentação & Delivery", "ex": "Restaurantes, iFood, Café"},
-            {"id": "presentes", "nome": "Presentes & Compras", "icone": "🎁", "cor": "#EC4899", "sub": "🛍️ Compras & Vestuário", "ex": "Presentes, Roupas, Lojas"},
-            {"id": "exercicio", "nome": "Exercício & Beleza", "icone": "💪", "cor": "#EA580C", "sub": "💅 Beleza & Cuidados Pessoais", "ex": "Academia, Salão, Bem-Estar"},
-            {"id": "assinaturas", "nome": "Assinaturas", "icone": "📱", "cor": "#6366F1", "sub": "📱 Assinaturas & Serviços", "ex": "Streaming, Apps, Clubes"},
-            {"id": "viagens", "nome": "Viagens", "icone": "✈️", "cor": "#0EA5E9", "sub": "✈️ Viagens & Hospedagem", "ex": "Hotéis, Passagens, Férias"},
-            {"id": "outros", "nome": "Outros", "icone": "❓", "cor": "#6B7280", "sub": "📋 Outros", "ex": "Gastos diversos do dia a dia"},
-        ]
+            if st.session_state["cx_aba_natureza"] == "DESPESAS":
+                tipo = "Despesa"
+                categoria_selecionada_cx = st.session_state.get("cx_selecionada_503020", "Necessidade (50%)")
+                subcategoria = st.session_state.get("cx_subcat_selecionada", "🏠 Moradia & Contas")
+                if subcategoria not in SUBCATEGORIAS_DESPESAS:
+                    subcategoria = SUBCATEGORIAS_DESPESAS[0]
+            else:
+                tipo = st.session_state.get("cx_tipo_renda", "Receita")
+                categoria_selecionada_cx = "Renda (Não se aplica)" if tipo != "Resgate de Investimento" else "Investimento (20%)"
+                subcategoria = st.session_state.get("cx_subcat_selecionada", "💼 Salário / Pró-Labore")
+                if subcategoria not in SUBCATEGORIAS_RECEITAS:
+                    subcategoria = SUBCATEGORIAS_RECEITAS[0]
 
-        CAIXINHA_3_ITENS = [
-            {"id": "reserva", "nome": "Reserva de Emergência", "icone": "🛡️", "cor": "#10B981", "sub": "📈 Aportes & Patrimônio", "ex": "Reserva segura (Liquidez Diária)"},
-            {"id": "invest", "nome": "Investimentos (Futuro)", "icone": "📈", "cor": "#8B5CF6", "sub": "📈 Aportes & Patrimônio", "ex": "CDB, Tesouro, FIIs, Ações"},
-            {"id": "sonhos_cx", "nome": "Caixinhas de Sonhos", "icone": "🎯", "cor": "#EAB308", "sub": "📈 Aportes & Patrimônio", "ex": "Casa Própria, Carro, Viagem, TV"},
-            {"id": "prev", "nome": "Previdência & Longo Prazo", "icone": "🌱", "cor": "#06B6D4", "sub": "📈 Aportes & Patrimônio", "ex": "Aposentadoria e Patrimônio"},
-        ]
-
-        RENDA_ITENS = [
-            {"id": "salario", "nome": "Salário / Pró-Labore", "icone": "💼", "cor": "#10B981", "sub": "💼 Salário / Pró-Labore", "tipo_lanc": "Receita"},
-            {"id": "inss", "nome": "Benefício / INSS", "icone": "🏛️", "cor": "#3B82F6", "sub": "🏛️ Benefício / INSS", "tipo_lanc": "Receita"},
-            {"id": "rendimentos", "nome": "Rendimentos & Dividendos", "icone": "📈", "cor": "#EAB308", "sub": "📈 Rendimentos & Dividendos", "tipo_lanc": "Outras Receitas"},
-            {"id": "resgate", "nome": "Resgate de Aplicação", "icone": "🔄", "cor": "#06B6D4", "sub": "🔄 Resgate de Aplicação", "tipo_lanc": "Resgate de Investimento"},
-            {"id": "extra", "nome": "Renda Extra / Freelance", "icone": "💡", "cor": "#A855F7", "sub": "💡 Renda Extra / Freelance", "tipo_lanc": "Outras Receitas"},
-            {"id": "estorno", "nome": "Estorno / Reembolso", "icone": "↩️", "cor": "#F97316", "sub": "↩️ Estorno / Reembolso", "tipo_lanc": "Outras Receitas"},
-            {"id": "outras_ent", "nome": "Outras Entradas", "icone": "📋", "cor": "#64748B", "sub": "📋 Outras Entradas", "tipo_lanc": "Outras Receitas"},
-        ]
-
-        def _renderizar_grade_icones_caixinha(lista_itens, cat_503020_alvo, cols_por_linha=2):
-            cols_g = st.columns(cols_por_linha)
-            for idx_it, it in enumerate(lista_itens):
-                with cols_g[idx_it % cols_por_linha]:
-                    selecionado = (
-                        st.session_state.get("cx_rotulo_curto") == it["nome"]
-                        and st.session_state.get("cx_selecionada_503020") == cat_503020_alvo
-                    )
-                    borda_anel = "3px solid #FFDE7A" if selecionado else "2px solid rgba(255,255,255,0.22)"
-                    sombra_anel = "0 0 16px rgba(255, 222, 122, 0.75)" if selecionado else "0 4px 10px rgba(0,0,0,0.35)"
-                    bg_card_it = "rgba(255, 222, 122, 0.14)" if selecionado else "rgba(10, 25, 30, 0.45)"
-                    st.markdown(f"""
-                    <div class="notranslate" translate="no" style="background: {bg_card_it}; border: 1px solid {'#FFDE7A' if selecionado else 'rgba(255,255,255,0.08)'}; border-radius: 14px; padding: 10px 6px 6px 6px; text-align: center; margin-bottom: 4px;">
-                        <div style="width: 54px; height: 54px; border-radius: 50%; background: {it['cor']}; border: {borda_anel}; box-shadow: {sombra_anel}; display: flex; align-items: center; justify-content: center; font-size: 1.55rem; margin: 0 auto 6px auto;">
-                            {it['icone']}
+            rotulo_escolhido = st.session_state.get("cx_rotulo_curto", subcategoria)
+            cor_badge_sel = "#10B981" if "50%" in categoria_selecionada_cx else ("#F97316" if "30%" in categoria_selecionada_cx else ("#06B6D4" if "20%" in categoria_selecionada_cx else "#C2A35C"))
+            with col_info_top:
+                st.markdown(f"""
+                <div class="notranslate" translate="no" style="background: rgba(14, 54, 70, 0.78); border: 1.5px solid {cor_badge_sel}; border-left: 6px solid {cor_badge_sel}; border-radius: 12px; padding: 10px 16px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                    <div>
+                        <span style="font-size: 0.74rem; color: #B5D5DC; text-transform: uppercase; font-weight: 700;">✍️ Registrando Lançamento na Caixinha:</span>
+                        <div style="font-size: 1.12rem; font-weight: 800; color: #FFFFFF; margin-top: 2px;">
+                            {subcategoria} <span style="color: #FFDE7A; font-size: 0.92rem;">({rotulo_escolhido})</span>
                         </div>
-                        <div style="font-size: 0.80rem; font-weight: 700; color: {'#FFDE7A' if selecionado else '#F9FAFB'}; line-height: 1.15; min-height: 28px; display: flex; align-items: center; justify-content: center;">
-                            {it['nome']}
+                    </div>
+                    <div style="background: {cor_badge_sel}; color: #041418; font-weight: 800; padding: 5px 13px; border-radius: 20px; font-size: 0.82rem;">
+                        📦 {categoria_selecionada_cx}
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+
+            st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
+
+            opcoes_503020 = ["Necessidade (50%)", "Desejo (30%)", "Investimento (20%)", "Renda (Não se aplica)"]
+            idx_503020 = opcoes_503020.index(categoria_selecionada_cx) if categoria_selecionada_cx in opcoes_503020 else 0
+
+            sonho_id_form = None
+            if tipo == "Despesa" and ("Patrimônio" in subcategoria or categoria_selecionada_cx == "Investimento (20%)"):
+                df_sonhos_form = database.listar_sonhos(user_id)
+                if not df_sonhos_form.empty:
+                    opcoes_sonhos_f = {"Não vincular a nenhuma Caixinha": None}
+                    for _, rs in df_sonhos_form.iterrows():
+                        pct_f = max(100.0 - (float(rs['valor_atual']) / max(float(rs['valor_alvo']), 0.01) * 100.0), 0.0)
+                        opcoes_sonhos_f[f"🎯 {rs['titulo']} (Acumulado: R$ {float(rs['valor_atual']):,.2f} | Falta {pct_f:.1f}%)"] = int(rs['id'])
+                    escolha_sonho_f = st.selectbox(
+                        "🎯 Aplicar este investimento em qual Caixinha / Sonho Planejado?",
+                        list(opcoes_sonhos_f.keys()),
+                        key="man_sonho_sel"
+                    )
+                    sonho_id_form = opcoes_sonhos_f[escolha_sonho_f]
+
+            with st.form(key='form_lancamento'):
+                col1, col2 = st.columns(2)
+                with col1:
+                    descricao = st.text_input("Descrição (Ex: Conta de Luz, Supermercado, Uber)", placeholder=f"Ex: {rotulo_escolhido}...")
+                    valor = st.number_input("Valor (R$)", min_value=0.0, format="%.2f")
+                    banco = st.text_input("Conta/Banco (Ex: Itaú, Santander)", value="Itaú")
+                with col2:
+                    data_vencimento = st.date_input("Data (Compra/Ocorrência)")
+                    data_pagamento = st.date_input("Data de Pagamento (Orçamento)", value=data_vencimento)
+                    categoria = st.selectbox("Regra 50/30/20 (Vinculada automaticamente ao ícone)", opcoes_503020, index=idx_503020)
+                    status = st.selectbox("Status", ["Pago", "Pendente"], index=0)
+                    
+                st.markdown("---")
+                tributavel = False
+                dedutivel = False
+                if tipo in ["Receita", "Outras Receitas", "Resgate de Investimento", "Informativo"]:
+                    tributavel = st.checkbox("Rendimento Tributável? (Usado para somar receita na aba de IRPF)")
+                elif tipo == "Despesa":
+                    ded_padrao = subcategoria in ["💊 Saúde & Farmácia", "🎓 Educação & Cursos"]
+                    dedutivel = st.checkbox("Despesa Dedutível? (Saúde, Educação, INSS pago - Usado na aba de IRPF)", value=ded_padrao)
+                    
+                repetir = st.checkbox("Repetir este lançamento para os próximos meses (Em Lote)")
+                meses = 1
+                if repetir:
+                    meses = st.slider("Total de meses (incluindo o primeiro):", min_value=2, max_value=24, value=12)
+                    
+                submit = st.form_submit_button(label="💾 Salvar Lançamento(s)", type="primary", use_container_width=True)
+                
+                if submit:
+                    descricao_final = descricao.strip() if descricao.strip() else rotulo_escolhido
+                    if valor <= 0:
+                        st.warning("⚠️ Informe um valor maior que R$ 0,00 para salvar o lançamento.")
+                    else:
+                        df_atual = listar_lancamentos()
+                        duplicado = False
+                        
+                        # Verifica se já existe o exato lançamento (mesma desc, valor e vencimento) no mês principal
+                        data_verificacao = data_vencimento.strftime("%Y-%m-%d")
+                        if not df_atual.empty:
+                            ja_existe = df_atual[
+                                (df_atual['descricao'] == descricao_final) & 
+                                (df_atual['valor'] == valor) & 
+                                (df_atual['data_vencimento'] == data_verificacao)
+                            ]
+                            if not ja_existe.empty:
+                                duplicado = True
+                                
+                        if duplicado:
+                            st.error("Lançamento duplicado! Já existe um item com a mesma descrição, valor e data.")
+                        else:
+                            protocolo = str(uuid.uuid4())[:8].upper()
+                            
+                            for i in range(meses):
+                                nova_data = data_vencimento + relativedelta(months=i)
+                                nova_data_pgto = data_pagamento + relativedelta(months=i)
+                                data_str = nova_data.strftime("%Y-%m-%d")
+                                data_pgto_str = nova_data_pgto.strftime("%Y-%m-%d")
+                                status_atual = status if i == 0 else "Pendente"
+                                desc_nome = descricao_final if meses == 1 else f"{descricao_final} ({i+1}/{meses})"
+                                val_tributavel = 1 if tributavel else 0
+                                val_dedutivel = 1 if dedutivel else 0
+                                inserir_lancamento(tipo, desc_nome, valor, data_str, categoria, banco, status_atual, protocolo, data_pgto_str, tributavel=val_tributavel, dedutivel=val_dedutivel, subcategoria=subcategoria)
+                                
+                            if sonho_id_form is not None and valor > 0:
+                                info_ap_f = database.aportar_sonho(user_id, sonho_id_form, valor, registrar_lancamento=False, banco=banco, data_aporte=data_vencimento.strftime("%Y-%m-%d"))
+                                if info_ap_f:
+                                    st.session_state["alerta_aporte_sonho"] = info_ap_f
+
+                            val_fmt_ok = f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+                            if repetir:
+                                st.session_state["cx_msg_salvo"] = f"✅ {meses} lançamentos de **{descricao_final}** ({val_fmt_ok}) salvos com sucesso em {subcategoria}!"
+                            else:
+                                st.session_state["cx_msg_salvo"] = f"✅ Lançamento **{descricao_final}** ({val_fmt_ok}) salvo com sucesso em {subcategoria}!"
+                            st.session_state["cx_modo_formulario"] = False
+                            st.rerun()
+
+            if st.button("⬅️ Voltar para as 3 Caixinhas", key="btn_voltar_caixinhas_rodape", use_container_width=True):
+                st.session_state["cx_modo_formulario"] = False
+                st.rerun()
+
+        # ======================================================================
+        # TELA 1 (PRINCIPAL): AS 3 CAIXINHAS COM ÍCONES CIRCULADOS COLORIDOS
+        # ======================================================================
+        else:
+            # Abas superiores estilo App de Mercado: DESPESAS | RENDA
+            col_ab_d, col_ab_r, col_ab_guia = st.columns([1.2, 1.2, 1.6], vertical_alignment="center")
+            with col_ab_d:
+                if st.button(
+                    "📤 DESPESAS (As 3 Caixinhas: 50% • 30% • 20%)",
+                    key="btn_tab_cx_despesas",
+                    use_container_width=True,
+                    type="primary" if st.session_state["cx_aba_natureza"] == "DESPESAS" else "secondary"
+                ):
+                    st.session_state["cx_aba_natureza"] = "DESPESAS"
+                    if st.session_state["cx_subcat_selecionada"] not in SUBCATEGORIAS_DESPESAS:
+                        st.session_state["cx_selecionada_503020"] = "Necessidade (50%)"
+                        st.session_state["cx_subcat_selecionada"] = "🏠 Moradia & Contas"
+                        st.session_state["cx_rotulo_curto"] = "Casa & Luz"
+                    st.rerun()
+            with col_ab_r:
+                if st.button(
+                    "📥 RENDA (Salário, Benefícios & Entradas)",
+                    key="btn_tab_cx_renda",
+                    use_container_width=True,
+                    type="primary" if st.session_state["cx_aba_natureza"] == "RENDA" else "secondary"
+                ):
+                    st.session_state["cx_aba_natureza"] = "RENDA"
+                    if st.session_state["cx_subcat_selecionada"] not in SUBCATEGORIAS_RECEITAS:
+                        st.session_state["cx_selecionada_503020"] = "Renda (Não se aplica)"
+                        st.session_state["cx_subcat_selecionada"] = "💼 Salário / Pró-Labore"
+                        st.session_state["cx_rotulo_curto"] = "Salário / Pró-Labore"
+                    st.rerun()
+            with col_ab_guia:
+                with st.popover("✨ Guia Visual: A Regra das 3 Caixinhas (Manu)", use_container_width=True):
+                    st.markdown("##### 📦 Método 50 / 30 / 20 — Organize sua Vida Financeira")
+                    g_c1, g_c2 = st.columns(2)
+                    if img_capa_b64:
+                        g_c1.image(f"data:image/jpeg;base64,{img_capa_b64}", use_container_width=True)
+                    if img_cx1_b64:
+                        g_c2.image(f"data:image/jpeg;base64,{img_cx1_b64}", use_container_width=True)
+                    g_c3, g_c4 = st.columns(2)
+                    if img_cx2_b64:
+                        g_c3.image(f"data:image/jpeg;base64,{img_cx2_b64}", use_container_width=True)
+                    if img_cx3_b64:
+                        g_c4.image(f"data:image/jpeg;base64,{img_cx3_b64}", use_container_width=True)
+
+            st.markdown("<div style='height: 8px;'></div>", unsafe_allow_html=True)
+
+            # Definição das 3 Caixinhas com os ícones circulares coloridos inspirados na referência
+            CAIXINHA_1_ITENS = [
+                {"id": "casa", "nome": "Casa & Luz", "icone": "🏠", "cor": "#F97316", "sub": "🏠 Moradia & Contas", "ex": "Aluguel, Luz, Água, Internet"},
+                {"id": "mercado", "nome": "Compras de Mercado", "icone": "🛒", "cor": "#22C55E", "sub": "🛒 Supermercado & Feira", "ex": "Supermercado, Feira, Padaria"},
+                {"id": "saude", "nome": "Saúde", "icone": "❤️", "cor": "#EF4444", "sub": "💊 Saúde & Farmácia", "ex": "Farmácia, Consultas, Exames"},
+                {"id": "educacao", "nome": "Educação", "icone": "🎓", "cor": "#3B82F6", "sub": "🎓 Educação & Cursos", "ex": "Escola, Faculdade, Cursos"},
+                {"id": "transporte", "nome": "Transporte", "icone": "🚌", "cor": "#2563EB", "sub": "🚗 Transporte & Combustível", "ex": "Combustível, Uber, Seguro"},
+                {"id": "familia", "nome": "Família & Pets", "icone": "👨‍👩‍👧", "cor": "#F59E0B", "sub": "🐾 Pets", "ex": "Família, Cuidados, Pets"},
+                {"id": "impostos", "nome": "Impostos & Contas", "icone": "🏛️", "cor": "#64748B", "sub": "🏛️ Impostos & Taxas", "ex": "IPTU, IPVA, Taxas, DARF"},
+            ]
+
+            CAIXINHA_2_ITENS = [
+                {"id": "lazer", "nome": "Lazer & Hobbies", "icone": "🎉", "cor": "#14B8A6", "sub": "🎉 Lazer & Entretenimento", "ex": "Passeios, Cinema, Shows, Jogos"},
+                {"id": "cafe", "nome": "Café & Delivery", "icone": "🍴", "cor": "#A855F7", "sub": "🍽️ Alimentação & Delivery", "ex": "Restaurantes, iFood, Café"},
+                {"id": "presentes", "nome": "Presentes & Compras", "icone": "🎁", "cor": "#EC4899", "sub": "🛍️ Compras & Vestuário", "ex": "Presentes, Roupas, Lojas"},
+                {"id": "exercicio", "nome": "Exercício & Beleza", "icone": "💪", "cor": "#EA580C", "sub": "💅 Beleza & Cuidados Pessoais", "ex": "Academia, Salão, Bem-Estar"},
+                {"id": "assinaturas", "nome": "Assinaturas", "icone": "📱", "cor": "#6366F1", "sub": "📱 Assinaturas & Serviços", "ex": "Streaming, Apps, Clubes"},
+                {"id": "viagens", "nome": "Viagens", "icone": "✈️", "cor": "#0EA5E9", "sub": "✈️ Viagens & Hospedagem", "ex": "Hotéis, Passagens, Férias"},
+                {"id": "outros", "nome": "Outros", "icone": "❓", "cor": "#6B7280", "sub": "📋 Outros", "ex": "Gastos diversos do dia a dia"},
+            ]
+
+            CAIXINHA_3_ITENS = [
+                {"id": "reserva", "nome": "Reserva de Emergência", "icone": "🛡️", "cor": "#10B981", "sub": "📈 Aportes & Patrimônio", "ex": "Reserva segura (Liquidez Diária)"},
+                {"id": "invest", "nome": "Investimentos (Futuro)", "icone": "📈", "cor": "#8B5CF6", "sub": "📈 Aportes & Patrimônio", "ex": "CDB, Tesouro, FIIs, Ações"},
+                {"id": "sonhos_cx", "nome": "Caixinhas de Sonhos", "icone": "🎯", "cor": "#EAB308", "sub": "📈 Aportes & Patrimônio", "ex": "Casa Própria, Carro, Viagem, TV"},
+                {"id": "prev", "nome": "Previdência & Longo Prazo", "icone": "🌱", "cor": "#06B6D4", "sub": "📈 Aportes & Patrimônio", "ex": "Aposentadoria e Patrimônio"},
+            ]
+
+            RENDA_ITENS = [
+                {"id": "salario", "nome": "Salário / Pró-Labore", "icone": "💼", "cor": "#10B981", "sub": "💼 Salário / Pró-Labore", "tipo_lanc": "Receita"},
+                {"id": "inss", "nome": "Benefício / INSS", "icone": "🏛️", "cor": "#3B82F6", "sub": "🏛️ Benefício / INSS", "tipo_lanc": "Receita"},
+                {"id": "rendimentos", "nome": "Rendimentos & Dividendos", "icone": "📈", "cor": "#EAB308", "sub": "📈 Rendimentos & Dividendos", "tipo_lanc": "Outras Receitas"},
+                {"id": "resgate", "nome": "Resgate de Aplicação", "icone": "🔄", "cor": "#06B6D4", "sub": "🔄 Resgate de Aplicação", "tipo_lanc": "Resgate de Investimento"},
+                {"id": "extra", "nome": "Renda Extra / Freelance", "icone": "💡", "cor": "#A855F7", "sub": "💡 Renda Extra / Freelance", "tipo_lanc": "Outras Receitas"},
+                {"id": "estorno", "nome": "Estorno / Reembolso", "icone": "↩️", "cor": "#F97316", "sub": "↩️ Estorno / Reembolso", "tipo_lanc": "Outras Receitas"},
+                {"id": "outras_ent", "nome": "Outras Entradas", "icone": "📋", "cor": "#64748B", "sub": "📋 Outras Entradas", "tipo_lanc": "Outras Receitas"},
+            ]
+
+            def _renderizar_grade_icones_caixinha(lista_itens, cat_503020_alvo, cols_por_linha=2):
+                cols_g = st.columns(cols_por_linha)
+                for idx_it, it in enumerate(lista_itens):
+                    with cols_g[idx_it % cols_por_linha]:
+                        st.markdown(f"""
+                        <div class="notranslate" translate="no" style="background: rgba(10, 25, 30, 0.45); border: 1px solid rgba(255,255,255,0.10); border-radius: 14px; padding: 10px 6px 6px 6px; text-align: center; margin-bottom: 4px;">
+                            <div style="width: 54px; height: 54px; border-radius: 50%; background: {it['cor']}; border: 2px solid rgba(255,255,255,0.22); box-shadow: 0 4px 10px rgba(0,0,0,0.35); display: flex; align-items: center; justify-content: center; font-size: 1.55rem; margin: 0 auto 6px auto;">
+                                {it['icone']}
+                            </div>
+                            <div style="font-size: 0.80rem; font-weight: 700; color: #F9FAFB; line-height: 1.15; min-height: 28px; display: flex; align-items: center; justify-content: center;">
+                                {it['nome']}
+                            </div>
+                        </div>
+                        """, unsafe_allow_html=True)
+                        if st.button(
+                            "Lançar",
+                            key=f"btn_pick_cx_{cat_503020_alvo}_{it['id']}",
+                            use_container_width=True,
+                            type="secondary"
+                        ):
+                            st.session_state["cx_selecionada_503020"] = cat_503020_alvo
+                            st.session_state["cx_subcat_selecionada"] = it["sub"]
+                            st.session_state["cx_rotulo_curto"] = it["nome"]
+                            if "tipo_lanc" in it:
+                                st.session_state["cx_tipo_renda"] = it["tipo_lanc"]
+                            st.session_state["cx_modo_formulario"] = True
+                            st.rerun()
+
+            if st.session_state["cx_aba_natureza"] == "DESPESAS":
+                st.caption("👇 **Toque em qualquer ícone dentro das 3 Caixinhas (50% • 30% • 20%)** para abrir imediatamente a tela de lançamento:")
+                col_cx1, col_cx2, col_cx3 = st.columns(3)
+
+                # --- CAIXINHA 1 (50%): O ESSENCIAL ---
+                with col_cx1:
+                    thumb_cx1 = f'<img src="data:image/jpeg;base64,{img_cx1_b64}" style="width: 58px; height: 58px; border-radius: 12px; object-fit: cover; border: 2px solid #10B981; flex-shrink: 0;" />' if img_cx1_b64 else '<div style="font-size:2rem;">📦</div>'
+                    st.markdown(f"""
+                    <div class="notranslate" translate="no" style="background: linear-gradient(145deg, rgba(16, 185, 129, 0.18) 0%, rgba(10, 42, 38, 0.85) 100%); border: 2px solid #10B981; border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.3);">
+                        <div style="display: flex; align-items: center; gap: 12px;">
+                            {thumb_cx1}
+                            <div>
+                                <span style="background: #10B981; color: #041418; font-weight: 800; font-size: 0.74rem; padding: 2px 9px; border-radius: 12px; text-transform: uppercase;">Caixinha 1 • 50%</span>
+                                <div style="font-size: 1.15rem; font-weight: 800; color: #FFFFFF; margin-top: 3px;">O Essencial</div>
+                                <div style="font-size: 0.78rem; color: #D1FAE5; line-height: 1.25;">Paga as contas básicas (aluguel, mercado, luz, saúde).</div>
+                            </div>
                         </div>
                     </div>
                     """, unsafe_allow_html=True)
-                    if st.button(
-                        "✅ Selecionado" if selecionado else f"Escolher",
-                        key=f"btn_pick_cx_{cat_503020_alvo}_{it['id']}",
-                        use_container_width=True,
-                        type="primary" if selecionado else "secondary"
-                    ):
-                        st.session_state["cx_selecionada_503020"] = cat_503020_alvo
-                        st.session_state["cx_subcat_selecionada"] = it["sub"]
-                        st.session_state["cx_rotulo_curto"] = it["nome"]
-                        if "tipo_lanc" in it:
-                            st.session_state["cx_tipo_renda"] = it["tipo_lanc"]
-                        st.rerun()
+                    _renderizar_grade_icones_caixinha(CAIXINHA_1_ITENS, "Necessidade (50%)", cols_por_linha=2)
 
-        if st.session_state["cx_aba_natureza"] == "DESPESAS":
-            st.caption("👇 **Toque em qualquer ícone dentro das 3 Caixinhas (50% • 30% • 20%)** para selecionar a categoria e lançar sua despesa:")
-            col_cx1, col_cx2, col_cx3 = st.columns(3)
-
-            # --- CAIXINHA 1 (50%): O ESSENCIAL ---
-            with col_cx1:
-                thumb_cx1 = f'<img src="data:image/jpeg;base64,{img_cx1_b64}" style="width: 58px; height: 58px; border-radius: 12px; object-fit: cover; border: 2px solid #10B981; flex-shrink: 0;" />' if img_cx1_b64 else '<div style="font-size:2rem;">📦</div>'
-                st.markdown(f"""
-                <div class="notranslate" translate="no" style="background: linear-gradient(145deg, rgba(16, 185, 129, 0.18) 0%, rgba(10, 42, 38, 0.85) 100%); border: 2px solid #10B981; border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.3);">
-                    <div style="display: flex; align-items: center; gap: 12px;">
-                        {thumb_cx1}
-                        <div>
-                            <span style="background: #10B981; color: #041418; font-weight: 800; font-size: 0.74rem; padding: 2px 9px; border-radius: 12px; text-transform: uppercase;">Caixinha 1 • 50%</span>
-                            <div style="font-size: 1.15rem; font-weight: 800; color: #FFFFFF; margin-top: 3px;">O Essencial</div>
-                            <div style="font-size: 0.78rem; color: #D1FAE5; line-height: 1.25;">Paga as contas básicas (aluguel, mercado, luz, saúde).</div>
+                # --- CAIXINHA 2 (30%): ESTILO DE VIDA ---
+                with col_cx2:
+                    thumb_cx2 = f'<img src="data:image/jpeg;base64,{img_cx2_b64}" style="width: 58px; height: 58px; border-radius: 12px; object-fit: cover; border: 2px solid #F97316; flex-shrink: 0;" />' if img_cx2_b64 else '<div style="font-size:2rem;">🎉</div>'
+                    st.markdown(f"""
+                    <div class="notranslate" translate="no" style="background: linear-gradient(145deg, rgba(249, 115, 22, 0.18) 0%, rgba(48, 26, 16, 0.85) 100%); border: 2px solid #F97316; border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.3);">
+                        <div style="display: flex; align-items: center; gap: 12px;">
+                            {thumb_cx2}
+                            <div>
+                                <span style="background: #F97316; color: #041418; font-weight: 800; font-size: 0.74rem; padding: 2px 9px; border-radius: 12px; text-transform: uppercase;">Caixinha 2 • 30%</span>
+                                <div style="font-size: 1.15rem; font-weight: 800; color: #FFFFFF; margin-top: 3px;">Estilo de Vida</div>
+                                <div style="font-size: 0.78rem; color: #FFEDD5; line-height: 1.25;">Para viver o hoje! Hobbies, lazer, café. Gaste sem culpa.</div>
+                            </div>
                         </div>
                     </div>
-                </div>
-                """, unsafe_allow_html=True)
-                _renderizar_grade_icones_caixinha(CAIXINHA_1_ITENS, "Necessidade (50%)", cols_por_linha=2)
+                    """, unsafe_allow_html=True)
+                    _renderizar_grade_icones_caixinha(CAIXINHA_2_ITENS, "Desejo (30%)", cols_por_linha=2)
 
-            # --- CAIXINHA 2 (30%): ESTILO DE VIDA ---
-            with col_cx2:
-                thumb_cx2 = f'<img src="data:image/jpeg;base64,{img_cx2_b64}" style="width: 58px; height: 58px; border-radius: 12px; object-fit: cover; border: 2px solid #F97316; flex-shrink: 0;" />' if img_cx2_b64 else '<div style="font-size:2rem;">🎉</div>'
-                st.markdown(f"""
-                <div class="notranslate" translate="no" style="background: linear-gradient(145deg, rgba(249, 115, 22, 0.18) 0%, rgba(48, 26, 16, 0.85) 100%); border: 2px solid #F97316; border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.3);">
-                    <div style="display: flex; align-items: center; gap: 12px;">
-                        {thumb_cx2}
-                        <div>
-                            <span style="background: #F97316; color: #041418; font-weight: 800; font-size: 0.74rem; padding: 2px 9px; border-radius: 12px; text-transform: uppercase;">Caixinha 2 • 30%</span>
-                            <div style="font-size: 1.15rem; font-weight: 800; color: #FFFFFF; margin-top: 3px;">Estilo de Vida</div>
-                            <div style="font-size: 0.78rem; color: #FFEDD5; line-height: 1.25;">Para viver o hoje! Hobbies, lazer, café. Gaste sem culpa.</div>
+                # --- CAIXINHA 3 (20%): O FUTURO ---
+                with col_cx3:
+                    thumb_cx3 = f'<img src="data:image/jpeg;base64,{img_cx3_b64}" style="width: 58px; height: 58px; border-radius: 12px; object-fit: cover; border: 2px solid #06B6D4; flex-shrink: 0;" />' if img_cx3_b64 else '<div style="font-size:2rem;">🛡️</div>'
+                    st.markdown(f"""
+                    <div class="notranslate" translate="no" style="background: linear-gradient(145deg, rgba(6, 182, 212, 0.18) 0%, rgba(15, 35, 50, 0.85) 100%); border: 2px solid #06B6D4; border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.3);">
+                        <div style="display: flex; align-items: center; gap: 12px;">
+                            {thumb_cx3}
+                            <div>
+                                <span style="background: #06B6D4; color: #041418; font-weight: 800; font-size: 0.74rem; padding: 2px 9px; border-radius: 12px; text-transform: uppercase;">Caixinha 3 • 20%</span>
+                                <div style="font-size: 1.15rem; font-weight: 800; color: #FFFFFF; margin-top: 3px;">O Futuro</div>
+                                <div style="font-size: 0.78rem; color: #CFFAFE; line-height: 1.25;">A sua Reserva de Emergência, investimentos e metas.</div>
+                            </div>
                         </div>
                     </div>
+                    """, unsafe_allow_html=True)
+                    _renderizar_grade_icones_caixinha(CAIXINHA_3_ITENS, "Investimento (20%)", cols_por_linha=2)
+            else:
+                st.caption("👇 **Toque no ícone da sua fonte de Renda / Entrada** para abrir imediatamente a tela de lançamento:")
+                st.markdown("""
+                <div class="notranslate" translate="no" style="background: linear-gradient(145deg, rgba(212, 175, 55, 0.18) 0%, rgba(14, 54, 70, 0.85) 100%); border: 2px solid #C2A35C; border-radius: 16px; padding: 14px 18px; margin-bottom: 14px;">
+                    <span style="background: #C2A35C; color: #041418; font-weight: 800; font-size: 0.75rem; padding: 2px 10px; border-radius: 12px; text-transform: uppercase;">Fontes de Renda & Entradas</span>
+                    <div style="font-size: 1.15rem; font-weight: 800; color: #FFFFFF; margin-top: 4px;">📥 Receitas, Benefícios, Rendimentos & Resgates</div>
                 </div>
                 """, unsafe_allow_html=True)
-                _renderizar_grade_icones_caixinha(CAIXINHA_2_ITENS, "Desejo (30%)", cols_por_linha=2)
-
-            # --- CAIXINHA 3 (20%): O FUTURO ---
-            with col_cx3:
-                thumb_cx3 = f'<img src="data:image/jpeg;base64,{img_cx3_b64}" style="width: 58px; height: 58px; border-radius: 12px; object-fit: cover; border: 2px solid #06B6D4; flex-shrink: 0;" />' if img_cx3_b64 else '<div style="font-size:2rem;">🛡️</div>'
-                st.markdown(f"""
-                <div class="notranslate" translate="no" style="background: linear-gradient(145deg, rgba(6, 182, 212, 0.18) 0%, rgba(15, 35, 50, 0.85) 100%); border: 2px solid #06B6D4; border-radius: 16px; padding: 14px 16px; margin-bottom: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.3);">
-                    <div style="display: flex; align-items: center; gap: 12px;">
-                        {thumb_cx3}
-                        <div>
-                            <span style="background: #06B6D4; color: #041418; font-weight: 800; font-size: 0.74rem; padding: 2px 9px; border-radius: 12px; text-transform: uppercase;">Caixinha 3 • 20%</span>
-                            <div style="font-size: 1.15rem; font-weight: 800; color: #FFFFFF; margin-top: 3px;">O Futuro</div>
-                            <div style="font-size: 0.78rem; color: #CFFAFE; line-height: 1.25;">A sua Reserva de Emergência, investimentos e metas.</div>
-                        </div>
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
-                _renderizar_grade_icones_caixinha(CAIXINHA_3_ITENS, "Investimento (20%)", cols_por_linha=2)
-
-            tipo = "Despesa"
-            categoria_selecionada_cx = st.session_state.get("cx_selecionada_503020", "Necessidade (50%)")
-            subcategoria = st.session_state.get("cx_subcat_selecionada", "🏠 Moradia & Contas")
-            if subcategoria not in SUBCATEGORIAS_DESPESAS:
-                subcategoria = SUBCATEGORIAS_DESPESAS[0]
-        else:
-            st.caption("👇 **Toque no ícone da sua fonte de Renda / Entrada** para preencher o lançamento:")
-            st.markdown("""
-            <div class="notranslate" translate="no" style="background: linear-gradient(145deg, rgba(212, 175, 55, 0.18) 0%, rgba(14, 54, 70, 0.85) 100%); border: 2px solid #C2A35C; border-radius: 16px; padding: 14px 18px; margin-bottom: 14px;">
-                <span style="background: #C2A35C; color: #041418; font-weight: 800; font-size: 0.75rem; padding: 2px 10px; border-radius: 12px; text-transform: uppercase;">Fontes de Renda & Entradas</span>
-                <div style="font-size: 1.15rem; font-weight: 800; color: #FFFFFF; margin-top: 4px;">📥 Receitas, Benefícios, Rendimentos & Resgates</div>
-            </div>
-            """, unsafe_allow_html=True)
-            _renderizar_grade_icones_caixinha(RENDA_ITENS, "Renda (Não se aplica)", cols_por_linha=4)
-            tipo = st.session_state.get("cx_tipo_renda", "Receita")
-            categoria_selecionada_cx = "Renda (Não se aplica)" if tipo != "Resgate de Investimento" else "Investimento (20%)"
-            subcategoria = st.session_state.get("cx_subcat_selecionada", "💼 Salário / Pró-Labore")
-            if subcategoria not in SUBCATEGORIAS_RECEITAS:
-                subcategoria = SUBCATEGORIAS_RECEITAS[0]
-
-        st.markdown("---")
-        rotulo_escolhido = st.session_state.get("cx_rotulo_curto", subcategoria)
-        cor_badge_sel = "#10B981" if "50%" in categoria_selecionada_cx else ("#F97316" if "30%" in categoria_selecionada_cx else ("#06B6D4" if "20%" in categoria_selecionada_cx else "#C2A35C"))
-        st.markdown(f"""
-        <div class="notranslate" translate="no" style="background: rgba(14, 54, 70, 0.75); border: 1.5px solid {cor_badge_sel}; border-left: 6px solid {cor_badge_sel}; border-radius: 12px; padding: 12px 18px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-            <div>
-                <span style="font-size: 0.78rem; color: #B5D5DC; text-transform: uppercase; font-weight: 700;">✍️ Registrando Lançamento na Caixinha:</span>
-                <div style="font-size: 1.15rem; font-weight: 800; color: #FFFFFF; margin-top: 2px;">
-                    {subcategoria} <span style="color: #FFDE7A; font-size: 0.95rem;">({rotulo_escolhido})</span>
-                </div>
-            </div>
-            <div style="background: {cor_badge_sel}; color: #041418; font-weight: 800; padding: 6px 14px; border-radius: 20px; font-size: 0.85rem;">
-                📦 {categoria_selecionada_cx}
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        opcoes_503020 = ["Necessidade (50%)", "Desejo (30%)", "Investimento (20%)", "Renda (Não se aplica)"]
-        idx_503020 = opcoes_503020.index(categoria_selecionada_cx) if categoria_selecionada_cx in opcoes_503020 else 0
-
-        sonho_id_form = None
-        if tipo == "Despesa" and ("Patrimônio" in subcategoria or categoria_selecionada_cx == "Investimento (20%)"):
-            df_sonhos_form = database.listar_sonhos(user_id)
-            if not df_sonhos_form.empty:
-                opcoes_sonhos_f = {"Não vincular a nenhuma Caixinha": None}
-                for _, rs in df_sonhos_form.iterrows():
-                    pct_f = max(100.0 - (float(rs['valor_atual']) / max(float(rs['valor_alvo']), 0.01) * 100.0), 0.0)
-                    opcoes_sonhos_f[f"🎯 {rs['titulo']} (Acumulado: R$ {float(rs['valor_atual']):,.2f} | Falta {pct_f:.1f}%)"] = int(rs['id'])
-                escolha_sonho_f = st.selectbox(
-                    "🎯 Aplicar este investimento em qual Caixinha / Sonho Planejado?",
-                    list(opcoes_sonhos_f.keys()),
-                    key="man_sonho_sel"
-                )
-                sonho_id_form = opcoes_sonhos_f[escolha_sonho_f]
-
-        with st.form(key='form_lancamento'):
-            col1, col2 = st.columns(2)
-            with col1:
-                descricao = st.text_input("Descrição (Ex: Conta de Luz, Supermercado, Uber)", placeholder=f"Ex: {rotulo_escolhido}...")
-                valor = st.number_input("Valor (R$)", min_value=0.0, format="%.2f")
-                banco = st.text_input("Conta/Banco (Ex: Itaú, Santander)", value="Itaú")
-            with col2:
-                data_vencimento = st.date_input("Data (Compra/Ocorrência)")
-                data_pagamento = st.date_input("Data de Pagamento (Orçamento)", value=data_vencimento)
-                categoria = st.selectbox("Regra 50/30/20 (Vinculada automaticamente ao ícone)", opcoes_503020, index=idx_503020)
-                status = st.selectbox("Status", ["Pago", "Pendente"], index=0)
-                
-            st.markdown("---")
-            tributavel = False
-            dedutivel = False
-            if tipo in ["Receita", "Outras Receitas", "Resgate de Investimento", "Informativo"]:
-                tributavel = st.checkbox("Rendimento Tributável? (Usado para somar receita na aba de IRPF)")
-            elif tipo == "Despesa":
-                ded_padrao = subcategoria in ["💊 Saúde & Farmácia", "🎓 Educação & Cursos"]
-                dedutivel = st.checkbox("Despesa Dedutível? (Saúde, Educação, INSS pago - Usado na aba de IRPF)", value=ded_padrao)
-                
-            repetir = st.checkbox("Repetir este lançamento para os próximos meses (Em Lote)")
-            meses = 1
-            if repetir:
-                meses = st.slider("Total de meses (incluindo o primeiro):", min_value=2, max_value=24, value=12)
-                
-            submit = st.form_submit_button(label="💾 Salvar Lançamento(s)", use_container_width=True)
-            
-            if submit:
-                descricao_final = descricao.strip() if descricao.strip() else rotulo_escolhido
-                if valor <= 0:
-                    st.warning("⚠️ Informe um valor maior que R$ 0,00 para salvar o lançamento.")
-                else:
-                    df_atual = listar_lancamentos()
-                    duplicado = False
-                    
-                    # Verifica se já existe o exato lançamento (mesma desc, valor e vencimento) no mês principal
-                    data_verificacao = data_vencimento.strftime("%Y-%m-%d")
-                    if not df_atual.empty:
-                        ja_existe = df_atual[
-                            (df_atual['descricao'] == descricao_final) & 
-                            (df_atual['valor'] == valor) & 
-                            (df_atual['data_vencimento'] == data_verificacao)
-                        ]
-                        if not ja_existe.empty:
-                            duplicado = True
-                            
-                    if duplicado:
-                        st.error("Lançamento duplicado! Já existe um item com a mesma descrição, valor e data.")
-                    else:
-                        
-                        protocolo = str(uuid.uuid4())[:8].upper()
-                        
-                        for i in range(meses):
-                            # Calcula a data somando os meses
-                            nova_data = data_vencimento + relativedelta(months=i)
-                            nova_data_pgto = data_pagamento + relativedelta(months=i)
-                            data_str = nova_data.strftime("%Y-%m-%d")
-                            data_pgto_str = nova_data_pgto.strftime("%Y-%m-%d")
-                            
-                            # Se for lançamento futuro, já deixa como Pendente automático
-                            status_atual = status if i == 0 else "Pendente"
-                            
-                            desc_nome = descricao_final if meses == 1 else f"{descricao_final} ({i+1}/{meses})"
-                            
-                            val_tributavel = 1 if tributavel else 0
-                            val_dedutivel = 1 if dedutivel else 0
-                            inserir_lancamento(tipo, desc_nome, valor, data_str, categoria, banco, status_atual, protocolo, data_pgto_str, tributavel=val_tributavel, dedutivel=val_dedutivel, subcategoria=subcategoria)
-                            
-                        if sonho_id_form is not None and valor > 0:
-                            info_ap_f = database.aportar_sonho(user_id, sonho_id_form, valor, registrar_lancamento=False, banco=banco, data_aporte=data_vencimento.strftime("%Y-%m-%d"))
-                            if info_ap_f:
-                                st.session_state["alerta_aporte_sonho"] = info_ap_f
-                                st.info(
-                                    f"🎯 **Sinalizador de Caixinha ({info_ap_f['titulo']}):** Com este aporte de **R$ {valor:,.2f}**, "
-                                    f"sua caixinha atingiu **R$ {info_ap_f['novo_valor']:,.2f}** ({info_ap_f['pct_atingido']:.1f}%)! "
-                                    f"⏳ **Falta apenas {info_ap_f['pct_falta']:.1f}% (R$ {info_ap_f['valor_falta']:,.2f}) para realizar este sonho!**"
-                                )
-
-                        if repetir:
-                            st.success(f"{meses} lançamentos ({subcategoria}) foram gerados com sucesso para o ano todo!")
-                        else:
-                            st.success(f"Lançamento salvo com sucesso em {subcategoria}!")
+                _renderizar_grade_icones_caixinha(RENDA_ITENS, "Renda (Não se aplica)", cols_por_linha=4)
 
     with tab_csv:
         st.write("#### 📂 Importação em Lote via CSV / Extrato Bancário (Entradas e Saídas)")
