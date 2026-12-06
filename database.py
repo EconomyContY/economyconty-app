@@ -8,6 +8,9 @@ import re
 
 DB_NAME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "financas_comercial.db")
 
+SUBCATEGORIA_SEM_CLASSIFICACAO = "💳 Pagamento de Fatura (Sem Classificação)"
+CATEGORIA_SEM_CLASSIFICACAO = "Sem Classificação (Fatura Cartão)"
+
 SUBCATEGORIAS_DESPESAS = [
     "🍽️ Alimentação & Delivery",
     "🛒 Supermercado & Feira",
@@ -23,6 +26,7 @@ SUBCATEGORIAS_DESPESAS = [
     "🐾 Pets",
     "🏛️ Impostos & Taxas",
     "📈 Aportes & Patrimônio",
+    SUBCATEGORIA_SEM_CLASSIFICACAO,
     "📋 Outros"
 ]
 
@@ -53,6 +57,7 @@ MAPA_SUBCATEGORIA_503020 = {
     "🐾 Pets": "Necessidade (50%)",
     "🏛️ Impostos & Taxas": "Necessidade (50%)",
     "📈 Aportes & Patrimônio": "Investimento (20%)",
+    SUBCATEGORIA_SEM_CLASSIFICACAO: CATEGORIA_SEM_CLASSIFICACAO,
     "📋 Outros": "Desejo (30%)",
     "💼 Salário / Pró-Labore": "Renda (Não se aplica)",
     "🏛️ Benefício / INSS": "Renda (Não se aplica)",
@@ -63,10 +68,36 @@ MAPA_SUBCATEGORIA_503020 = {
     "📋 Outras Entradas": "Renda (Não se aplica)"
 }
 
+
+def eh_pagamento_fatura_cartao(descricao) -> bool:
+    """Identifica lançamentos de pagamento consolidado de fatura de cartão na conta corrente."""
+    d = str(descricao or "").upper()
+    padroes = [
+        "FATURA PAGA",
+        "PAGAMENTO DE FATURA",
+        "PGTO FATURA",
+        "PAG FATURA",
+        "DEBITO AUT FATURA",
+        "DÉBITO AUT FATURA",
+        "INT PAG TIT BANCO 033",
+        "PAG BOLETO SANTANDER",
+        "CARTAO SANTANDER",
+        "CARTÃO SANTANDER",
+        "ITAU BLACK",
+        "ITAÚ BLACK",
+        "ITAU UNICLAS",
+        "ITAÚ UNICLAS",
+    ]
+    return any(p in d for p in padroes)
+
+
 def inferir_subcategoria_icone(descricao, tipo="Despesa", categoria_503020=""):
     d = str(descricao or "").upper()
     t = str(tipo or "Despesa")
     c = str(categoria_503020 or "")
+
+    if c == CATEGORIA_SEM_CLASSIFICACAO or (t == "Despesa" and eh_pagamento_fatura_cartao(d)):
+        return SUBCATEGORIA_SEM_CLASSIFICACAO
 
     if t in ["Receita", "Outras Receitas", "Resgate de Investimento", "Informativo"]:
         if t == "Resgate de Investimento" or any(k in d for k in ["RESGATE", "CDB", "TESOURO"]):
@@ -230,7 +261,10 @@ def adicionar_lancamento(user_id, tipo, descricao, valor, data_vencimento, categ
         categoria = kwargs['categoria_503020']
     if 'banco' in kwargs and (conta == "Conta Principal" or not conta):
         conta = kwargs['banco']
-    if not subcategoria:
+    if tipo == "Despesa" and eh_pagamento_fatura_cartao(descricao):
+        categoria = CATEGORIA_SEM_CLASSIFICACAO
+        subcategoria = SUBCATEGORIA_SEM_CLASSIFICACAO
+    elif not subcategoria:
         subcategoria = inferir_subcategoria_icone(descricao, tipo, categoria)
     cursor.execute('''
         INSERT INTO lancamentos (
@@ -512,34 +546,6 @@ def listar_patrimonio(user_id):
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
     
-    # Se NÃO for o usuário demo (user_id != 1), apaga automaticamente quaisquer ativos legados de teste (R$ 92.500)
-    if user_id != 1:
-        cursor.execute("SELECT COUNT(*) FROM patrimonio WHERE user_id = ? AND ativo IN ('Conta Corrente / Caixa', 'Reserva de Emergência (CDI)', 'Renda Fixa IPCA+ / Tesouro', 'Fundos Imobiliários (FIIs)', 'Ações Nacionais (B3)', 'Ações Brasil / Exterior', 'Previdência Privada', 'FGTS / Benefícios')", (user_id,))
-        count_amostras = cursor.fetchone()[0]
-        cursor.execute("SELECT COUNT(*) FROM patrimonio WHERE user_id = ?", (user_id,))
-        count_total = cursor.fetchone()[0]
-        if count_amostras > 0 and (count_amostras == count_total or count_total <= 7):
-            cursor.execute("DELETE FROM patrimonio WHERE user_id = ? AND ativo IN ('Conta Corrente / Caixa', 'Reserva de Emergência (CDI)', 'Renda Fixa IPCA+ / Tesouro', 'Fundos Imobiliários (FIIs)', 'Ações Nacionais (B3)', 'Ações Brasil / Exterior', 'Previdência Privada', 'FGTS / Benefícios')", (user_id,))
-            cursor.execute("DELETE FROM historico_patrimonio WHERE user_id = ?", (user_id,))
-            conn.commit()
-            
-    # Se for o usuário de demonstração (demo, user_id == 1) e não tiver ativos, insere os de amostra
-    cursor.execute('SELECT COUNT(*) FROM patrimonio WHERE user_id = ?', (user_id,))
-    if cursor.fetchone()[0] == 0 and user_id == 1:
-        ativos_padrao = [
-            ("Conta Corrente / Caixa", 2500.0),
-            ("Reserva de Emergência (CDI)", 15000.0),
-            ("Renda Fixa IPCA+ / Tesouro", 22000.0),
-            ("Fundos Imobiliários (FIIs)", 18500.0),
-            ("Ações Nacionais (B3)", 14000.0),
-            ("Previdência Privada", 12000.0),
-            ("FGTS / Benefícios", 8500.0)
-        ]
-        hoje_str = datetime.now().strftime("%Y-%m-%d")
-        for atv, sld in ativos_padrao:
-            cursor.execute('INSERT OR IGNORE INTO patrimonio (user_id, ativo, saldo, data_atualizacao) VALUES (?, ?, ?, ?)', (user_id, atv, sld, hoje_str))
-        conn.commit()
-        
     df = pd.read_sql_query("SELECT * FROM patrimonio WHERE user_id = ? ORDER BY id ASC", conn, params=[user_id])
     conn.close()
     return df
@@ -622,25 +628,6 @@ def registrar_historico_patrimonio(user_id, total, data_registro=None):
 def listar_historico_patrimonio(user_id):
     init_db()
     conn = sqlite3.connect(DB_NAME)
-    
-    # Se usuário for o demo (user_id == 1) e não tiver histórico, injeta dados de amostra
-    cursor = conn.cursor()
-    cursor.execute("SELECT COUNT(*) FROM historico_patrimonio WHERE user_id = ?", (user_id,))
-    if cursor.fetchone()[0] == 0 and user_id == 1:
-        amostras = [
-            ("2026-01-01", 62000.0),
-            ("2026-02-01", 66500.0),
-            ("2026-03-01", 71000.0),
-            ("2026-04-01", 75800.0),
-            ("2026-05-01", 81200.0),
-            ("2026-06-01", 85000.0),
-            ("2026-07-01", 89400.0),
-            ("2026-08-01", 92500.0)
-        ]
-        for dt_str, tot in amostras:
-            cursor.execute("INSERT OR IGNORE INTO historico_patrimonio (user_id, data_registro, total) VALUES (?, ?, ?)", (user_id, dt_str, tot))
-        conn.commit()
-        
     df = pd.read_sql_query("SELECT * FROM historico_patrimonio WHERE user_id = ? ORDER BY data_registro ASC", conn, params=[user_id])
     conn.close()
     if not df.empty:
@@ -967,7 +954,174 @@ def processar_e_importar_csv(user_id, arquivo_upload, conta_padrao="Conta Princi
         
     return True, f"Sucesso! {importados} transações foram importadas com sucesso.", importados
 
+
+# ----------------- BLOCO DE ANOTAÇÕES & LEMBRETES DE VENCIMENTOS (INDEPENDENTE DO EXTRATO) -----------------
+
+def init_anotacoes_db():
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS anotacoes_vencimentos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL DEFAULT 1,
+            descricao TEXT NOT NULL,
+            data_vencimento TEXT NOT NULL,
+            valor_estimado REAL DEFAULT 0.0,
+            observacao TEXT DEFAULT '',
+            status_lembrete TEXT DEFAULT 'Pendente',
+            recorrente_mensal INTEGER DEFAULT 0,
+            criado_em TEXT
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS bloco_notas_livre (
+            user_id INTEGER PRIMARY KEY,
+            conteudo TEXT DEFAULT '',
+            atualizado_em TEXT
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS config_comercial (
+            chave TEXT PRIMARY KEY,
+            valor TEXT DEFAULT ''
+        )
+    ''')
+    conn.commit()
+    conn.close()
+
+
+CONFIG_COMERCIAL_PADRAO = {
+    "preco_mensal": "R$ 24,90",
+    "preco_anual_de": "R$ 197,00",
+    "preco_anual_por": "R$ 97,00",
+    "parcela_anual": "12x de R$ 9,74",
+    "preco_vip_de": "R$ 497,00",
+    "preco_vip_por": "R$ 297,00",
+    "parcela_vip": "12x de R$ 29,82",
+    "whatsapp_comercial": "5562999999999",
+    "link_checkout_mensal": "",
+    "link_checkout_anual": "",
+    "link_checkout_vip": "",
+    "email_destino_termos": "emanuela.freimed@gmail.com",
+    "smtp_remetente": "emanuela.freimed@gmail.com",
+    "smtp_senha_app": "",
+    "smtp_servidor": "smtp.gmail.com",
+    "smtp_porta": "587",
+}
+
+
+def obter_config_comercial() -> dict:
+    init_anotacoes_db()
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT chave, valor FROM config_comercial")
+    salvos = dict(cursor.fetchall())
+    conn.close()
+    cfg = dict(CONFIG_COMERCIAL_PADRAO)
+    for k, v in salvos.items():
+        if v is not None and str(v).strip() != "":
+            cfg[k] = str(v).strip()
+    return cfg
+
+
+def salvar_config_comercial(novos_dados: dict):
+    init_anotacoes_db()
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    for k, v in novos_dados.items():
+        cursor.execute(
+            "INSERT INTO config_comercial (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor",
+            (str(k), str(v or "").strip())
+        )
+    conn.commit()
+    conn.close()
+
+
+def listar_anotacoes_vencimentos(user_id=1):
+    init_anotacoes_db()
+    conn = sqlite3.connect(DB_NAME)
+    df = pd.read_sql_query(
+        "SELECT * FROM anotacoes_vencimentos WHERE user_id = ? ORDER BY CASE WHEN status_lembrete = 'Pendente' THEN 0 ELSE 1 END, data_vencimento ASC, id DESC",
+        conn,
+        params=[user_id]
+    )
+    conn.close()
+    return df
+
+
+def adicionar_anotacao_vencimento(user_id, descricao, data_vencimento, valor_estimado=0.0, observacao="", recorrente_mensal=0):
+    init_anotacoes_db()
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    agora_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    cursor.execute('''
+        INSERT INTO anotacoes_vencimentos (
+            user_id, descricao, data_vencimento, valor_estimado, observacao, status_lembrete, recorrente_mensal, criado_em
+        ) VALUES (?, ?, ?, ?, ?, 'Pendente', ?, ?)
+    ''', (int(user_id), str(descricao).strip(), str(data_vencimento), float(valor_estimado or 0.0), str(observacao or "").strip(), int(recorrente_mensal), agora_str))
+    conn.commit()
+    conn.close()
+
+
+def atualizar_status_anotacao(user_id, id_anotacao, novo_status="Pago"):
+    init_anotacoes_db()
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("UPDATE anotacoes_vencimentos SET status_lembrete = ? WHERE id = ? AND user_id = ?", (novo_status, int(id_anotacao), int(user_id)))
+    conn.commit()
+    conn.close()
+
+
+def atualizar_anotacao_completa(user_id, id_anotacao, descricao, data_vencimento, valor_estimado, observacao, status_lembrete, recorrente_mensal=0):
+    init_anotacoes_db()
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute('''
+        UPDATE anotacoes_vencimentos
+        SET descricao = ?, data_vencimento = ?, valor_estimado = ?, observacao = ?, status_lembrete = ?, recorrente_mensal = ?
+        WHERE id = ? AND user_id = ?
+    ''', (str(descricao).strip(), str(data_vencimento), float(valor_estimado or 0.0), str(observacao or "").strip(), str(status_lembrete), int(recorrente_mensal), int(id_anotacao), int(user_id)))
+    conn.commit()
+    conn.close()
+
+
+def excluir_anotacao_vencimento(user_id, id_anotacao):
+    init_anotacoes_db()
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM anotacoes_vencimentos WHERE id = ? AND user_id = ?", (int(id_anotacao), int(user_id)))
+    conn.commit()
+    conn.close()
+
+
+def obter_bloco_notas_livre(user_id=1):
+    init_anotacoes_db()
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT conteudo, atualizado_em FROM bloco_notas_livre WHERE user_id = ?", (int(user_id),))
+    row = cursor.fetchone()
+    conn.close()
+    if row:
+        return row[0] or "", row[1] or ""
+    return "", ""
+
+
+def salvar_bloco_notas_livre(user_id, conteudo):
+    init_anotacoes_db()
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    agora_str = datetime.now().strftime("%d/%m/%Y %H:%M")
+    cursor.execute('''
+        INSERT INTO bloco_notas_livre (user_id, conteudo, atualizado_em)
+        VALUES (?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET conteudo = excluded.conteudo, atualizado_em = excluded.atualizado_em
+    ''', (int(user_id), str(conteudo or ""), agora_str))
+    conn.commit()
+    conn.close()
+
+
 init_db()
+init_anotacoes_db()
 try:
     sincronizar_subcategorias_existentes()
 except Exception:
