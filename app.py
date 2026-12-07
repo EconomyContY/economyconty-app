@@ -2172,6 +2172,34 @@ elif "Minha Conta" in menu:
         p_link = st.text_input("Link Oficial do App:", value="https://economyconty.streamlit.app", key="em_p_link")
         p_senha_txt = st.text_input("Texto de Senha exibido no E-mail:", value=val_senha_p, key="em_p_senha")
 
+        _logins_existentes = {u["usuario"].strip().lower() for u in usuarios_lista}
+        _login_digitado_norm = p_login.strip().lower()
+        if _login_digitado_norm and _login_digitado_norm not in _logins_existentes:
+            st.warning(
+                f"⚠️ **Atenção:** o usuário **`{_login_digitado_norm}`** ainda **NÃO existe no sistema** "
+                "(esta seção apenas gera o texto do convite). Clique no botão abaixo para criar o acesso agora:"
+            )
+            if st.button(
+                f"➕ CRIAR CONTA DE ACESSO PARA @{_login_digitado_norm} AGORA",
+                type="primary",
+                use_container_width=True,
+                key="btn_criar_acesso_central_convites"
+            ):
+                _senha_criar = p_senha_txt.strip()
+                if not p_nome.strip():
+                    st.error("Preencha o Nome do Participante antes de criar o acesso.")
+                elif not _senha_criar or "SHA-256" in _senha_criar or len(_senha_criar) < 6:
+                    st.error("Digite uma senha inicial com pelo menos 6 caracteres no campo 'Texto de Senha exibido no E-mail' (ex: piloto2026).")
+                else:
+                    ok_cc, msg_cc, _ = cadastrar_participante_piloto(_login_digitado_norm, p_nome.strip(), _senha_criar, p_email.strip())
+                    if ok_cc:
+                        st.success(msg_cc)
+                        st.rerun()
+                    else:
+                        st.error(msg_cc)
+        elif _login_digitado_norm:
+            st.success(f"✅ A conta **`@{_login_digitado_norm}`** já está criada e ativa para login no sistema.")
+
         html_personalizado = gerar_html_email_boas_vindas(
             nome_participante=p_nome or "Participante Convidado",
             usuario_login=p_login or "demo",

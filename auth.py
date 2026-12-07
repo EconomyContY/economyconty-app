@@ -103,24 +103,28 @@ def init_auth_db():
 
     # Garante a criação dos participantes iniciais do Teste Piloto (dos termos anexados)
     participantes_iniciais = [
-        ("karla.santana", "Karla Christian Gomes da Silva Santana", "piloto2026"),
-        ("edimere.rocha", "Edimere de Sousa Rocha", "piloto2026"),
-        ("elivania.oliveira", "Elivânia dos Santos Oliveira", "piloto2026"),
-        ("naldy.lopes", "Naldy Lopes", "piloto2026"),
-        ("alcione.costa", "Alcione Gomes Di Silva Costa", "piloto2026"),
-        ("daniela.freires", "Daniela Gomes da Silva Freires do Nascimento", "piloto2026"),
-        ("maria.clara", "Maria Clara Gomes Di Silva Sousa", "piloto2026"),
-        ("nisael.bastos", "Nisael Soares Bastos", "piloto2026"),
+        ("karla.santana", "Karla Christian Gomes da Silva Santana", "piloto2026", None),
+        ("edimere.rocha", "Edimere de Sousa Rocha", "piloto2026", None),
+        ("elivania.oliveira", "Elivânia dos Santos Oliveira", "piloto2026", None),
+        ("naldy.lopes", "Naldy Lopes", "piloto2026", None),
+        ("alcione.costa", "Alcione Gomes Di Silva Costa", "piloto2026", None),
+        ("daniela.freires", "Daniela Gomes da Silva Freires do Nascimento", "piloto2026", None),
+        ("maria.clara", "Maria Clara Gomes Di Silva Sousa", "piloto2026", None),
+        ("nisael.bastos", "Nisael Soares Bastos", "piloto2026", None),
+        ("denise.lima", "Denise Magalhães Lima de Oliveira", "Denise2026", "dedemlima2010@hotmail.com"),
     ]
     agora_pil = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    for u_login, u_nome, u_senha in participantes_iniciais:
-        c.execute("SELECT id FROM usuarios WHERE usuario = ?", (u_login,))
-        if c.fetchone() is None:
+    for u_login, u_nome, u_senha, u_email in participantes_iniciais:
+        c.execute("SELECT id, email FROM usuarios WHERE usuario = ?", (u_login,))
+        row_pil = c.fetchone()
+        if row_pil is None:
             s_hash, s_salt = _gerar_hash(u_senha)
             c.execute('''
                 INSERT INTO usuarios (usuario, email, nome, senha_hash, salt, plano, criado_em, aceite_termos_em, exige_termo_piloto, termo_piloto_assinado)
-                VALUES (?, NULL, ?, ?, ?, 'Teste Piloto', ?, '', 1, 0)
-            ''', (u_login, u_nome, s_hash, s_salt, agora_pil))
+                VALUES (?, ?, ?, ?, ?, 'Teste Piloto', ?, '', 1, 0)
+            ''', (u_login, u_email, u_nome, s_hash, s_salt, agora_pil))
+        elif u_email and not row_pil[1]:
+            c.execute("UPDATE usuarios SET email = ? WHERE id = ?", (u_email, row_pil[0]))
         
     conn.commit()
     conn.close()
