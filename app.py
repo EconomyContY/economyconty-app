@@ -5,10 +5,12 @@ import plotly.graph_objects as go
 from datetime import datetime, date
 import os
 import importlib
+import db_engine
 import database
 import auth
 import termo_piloto
 try:
+    importlib.reload(db_engine)
     importlib.reload(database)
     importlib.reload(auth)
     importlib.reload(termo_piloto)
@@ -1830,6 +1832,17 @@ elif "Minha Conta" in menu:
                 <div style='color: #D4AF37; font-size: 0.85rem; margin-top: 4px;'>Plano Atual: {st.session_state.plano_usuario}</div>
             </div>
         """, unsafe_allow_html=True)
+
+        _st_db = db_engine.obter_status_banco()
+        if _st_db["tipo"] == "postgresql":
+            st.success(f"☁️ **Banco Permanente Ativo (PostgreSQL Nuvem):** `{_st_db['host']}` — senhas, termos e lançamentos salvos de forma definitiva.")
+        elif _st_db["em_nuvem_streamlit"]:
+            st.warning(
+                "⚠️ **Atenção (Modo Temporário na Nuvem):** O app está usando SQLite local sem `DATABASE_URL` nos Secrets do Streamlit Cloud. "
+                "Configure `DATABASE_URL` (Neon PostgreSQL) em *App Settings → Secrets* para que senhas, termos e lançamentos nunca se percam."
+            )
+        else:
+            st.info("💻 **Banco Local Ativo (SQLite):** `financas_comercial.db` (ambiente local no computador).")
         
         st.markdown("#### 🤖 Inteligência Artificial (Visão de Cupom)")
         with st.expander("Configurar Chave Google Gemini API (Opcional)", expanded=False):

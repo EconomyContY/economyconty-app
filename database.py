@@ -1,12 +1,20 @@
 import os
-import sqlite3
 import pandas as pd
 import numpy as np
 from datetime import datetime, date
 import io
 import re
+from db_engine import (
+    connect as db_connect,
+    read_sql_df,
+    DBIntegrityError,
+    DBOperationalError,
+    get_db_target_key,
+)
 
 DB_NAME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "financas_comercial.db")
+_MAIN_DB_READY_KEY = None
+_ANOT_DB_READY_KEY = None
 
 SUBCATEGORIA_SEM_CLASSIFICACAO = "💳 Pagamento de Fatura (Sem Classificação)"
 CATEGORIA_SEM_CLASSIFICACAO = "Sem Classificação (Fatura Cartão)"
@@ -147,8 +155,13 @@ def inferir_subcategoria_icone(descricao, tipo="Despesa", categoria_503020=""):
         return "📈 Aportes & Patrimônio"
     return "📋 Outros"
 
-def init_db():
-    conn = sqlite3.connect(DB_NAME)
+def init_db(force: bool = False):
+    global _MAIN_DB_READY_KEY
+    target_key = get_db_target_key(DB_NAME)
+    if not force and _MAIN_DB_READY_KEY == target_key:
+        return
+
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     
     # Tabela de Lançamentos Multi-usuário
@@ -173,7 +186,9 @@ def init_db():
     ''')
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_lancamentos_user ON lancamentos(user_id, data_vencimento)")
     
-    # Adicionar colunas se não existirem
+    # Adicionar colunas se não existirem (inspeciona schema antes para nunca abortar transação PostgreSQL)
+    cursor.execute("PRAGMA table_info(lancamentos)")
+    cols_lanc = {col[1] for col in cursor.fetchall()}
     for col, col_def in [
         ('protocolo', 'TEXT'),
         ('data_pagamento', 'TEXT'),
@@ -182,10 +197,8 @@ def init_db():
         ('origem', "TEXT DEFAULT 'Manual'"),
         ('subcategoria', "TEXT DEFAULT '📋 Outros'")
     ]:
-        try:
+        if col not in cols_lanc:
             cursor.execute(f"ALTER TABLE lancamentos ADD COLUMN {col} {col_def}")
-        except sqlite3.OperationalError:
-            pass
 
     # Tabela de Metas/Tetos por Categoria por usuário
     cursor.execute('''
@@ -250,12 +263,13 @@ def init_db():
     
     conn.commit()
     conn.close()
+    _MAIN_DB_READY_KEY = target_key
 
 # ----------------- LANÇAMENTOS -----------------
 
 def adicionar_lancamento(user_id, tipo, descricao, valor, data_vencimento, categoria="Geral", conta="Conta Principal", status="Realizado", dedutivel=0, tributavel=0, origem="Manual", protocolo=None, data_pagamento=None, subcategoria=None, **kwargs):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     if 'categoria_503020' in kwargs and (categoria == "Geral" or not categoria):
         categoria = kwargs['categoria_503020']
@@ -285,7 +299,7 @@ def inserir_lancamento(user_id, tipo, descricao, valor, data_vencimento, categor
     return adicionar_lancamento(user_id, tipo, descricao, valor, data_vencimento, categoria=categoria, conta=conta, status=status, protocolo=protocolo, data_pagamento=data_pagamento, tributavel=tributavel, dedutivel=dedutivel, subcategoria=subcategoria, origem="Manual")
 
 def excluir_lancamento(user_id, lancamento_id):
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("DELETE FROM lancamentos WHERE id = ? AND user_id = ?", (lancamento_id, user_id))
     linhas = cursor.rowcount
@@ -294,7 +308,7 @@ def excluir_lancamento(user_id, lancamento_id):
     return linhas > 0
 
 def excluir_lancamento_protocolo(user_id, protocolo):
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("DELETE FROM lancamentos WHERE protocolo = ? AND user_id = ?", (protocolo, user_id))
     linhas = cursor.rowcount
@@ -305,7 +319,7 @@ def excluir_lancamento_protocolo(user_id, protocolo):
 def excluir_lancamentos_multiplos(user_id, lista_ids):
     if not lista_ids:
         return 0
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     placeholders = ','.join(['?'] * len(lista_ids))
     params = [user_id] + list(lista_ids)
@@ -316,7 +330,7 @@ def excluir_lancamentos_multiplos(user_id, lista_ids):
     return linhas
 
 def atualizar_categoria_lancamento(user_id, id_lancamento, nova_categoria, nova_subcategoria=None, novo_tipo=None):
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     if novo_tipo and nova_subcategoria:
         cursor.execute("UPDATE lancamentos SET tipo = ?, categoria = ?, subcategoria = ? WHERE id = ? AND user_id = ?", (novo_tipo, nova_categoria, nova_subcategoria, id_lancamento, user_id))
@@ -329,7 +343,7 @@ def atualizar_categoria_lancamento(user_id, id_lancamento, nova_categoria, nova_
 
 def atualizar_categorias_lote(user_id, lista_alteracoes):
     """lista_alteracoes: lista de tuplas (novo_tipo, nova_categoria, nova_subcategoria, novo_status, id_lancamento) ou 3/2 elementos"""
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     for item in lista_alteracoes:
         if len(item) == 5:
@@ -347,7 +361,7 @@ def atualizar_categorias_lote(user_id, lista_alteracoes):
 def converter_lote_natureza(user_id, protocolo, destino="Entradas"):
     if not protocolo:
         return 0
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("SELECT id, descricao FROM lancamentos WHERE user_id = ? AND protocolo = ?", (user_id, protocolo))
     rows = cursor.fetchall()
@@ -387,7 +401,7 @@ def converter_lote_natureza(user_id, protocolo, destino="Entradas"):
 def atualizar_status_lote(user_id, lista_ids, novo_status="Pago"):
     if not lista_ids:
         return 0
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     placeholders = ','.join(['?'] * len(lista_ids))
     params = [novo_status, user_id] + [int(i) for i in lista_ids]
@@ -399,7 +413,7 @@ def atualizar_status_lote(user_id, lista_ids, novo_status="Pago"):
 
 def sincronizar_subcategorias_existentes():
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("SELECT id, descricao, tipo, categoria, subcategoria FROM lancamentos")
     rows = cursor.fetchall()
@@ -416,7 +430,7 @@ def sincronizar_subcategorias_existentes():
 
 def listar_metas_categorias(user_id):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("SELECT subcategoria, limite_mensal FROM metas_categorias WHERE user_id = ?", (user_id,))
     rows = cursor.fetchall()
@@ -425,7 +439,7 @@ def listar_metas_categorias(user_id):
 
 def salvar_meta_categoria(user_id, subcategoria, limite_mensal):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     if float(limite_mensal) <= 0:
         cursor.execute("DELETE FROM metas_categorias WHERE user_id = ? AND subcategoria = ?", (user_id, subcategoria))
@@ -440,17 +454,17 @@ def salvar_meta_categoria(user_id, subcategoria, limite_mensal):
 
 def carregar_lancamentos(user_id, ano=None, mes=None, categoria=None, tipo=None, conta=None):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     
     query = "SELECT * FROM lancamentos WHERE user_id = ?"
     params = [user_id]
     
     if ano:
-        query += " AND strftime('%Y', data_vencimento) = ?"
+        query += " AND SUBSTR(data_vencimento, 1, 4) = ?"
         params.append(str(ano))
     if mes:
         mes_fmt = f"{int(mes):02d}"
-        query += " AND strftime('%m', data_vencimento) = ?"
+        query += " AND SUBSTR(data_vencimento, 6, 2) = ?"
         params.append(mes_fmt)
     if categoria and categoria != "Todas":
         query += " AND categoria = ?"
@@ -464,7 +478,7 @@ def carregar_lancamentos(user_id, ano=None, mes=None, categoria=None, tipo=None,
         
     query += " ORDER BY data_vencimento DESC, id DESC"
     
-    df = pd.read_sql_query(query, conn, params=params)
+    df = read_sql_df(query, conn, params=params)
     conn.close()
     if not df.empty:
         if 'categoria_503020' not in df.columns and 'categoria' in df.columns:
@@ -484,11 +498,11 @@ def carregar_lancamentos(user_id, ano=None, mes=None, categoria=None, tipo=None,
 
 def listar_lancamentos(user_id=None):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     if user_id is not None:
-        df = pd.read_sql_query("SELECT * FROM lancamentos WHERE user_id = ? ORDER BY data_vencimento DESC, id DESC", conn, params=[user_id])
+        df = read_sql_df("SELECT * FROM lancamentos WHERE user_id = ? ORDER BY data_vencimento DESC, id DESC", conn, params=[user_id])
     else:
-        df = pd.read_sql_query("SELECT * FROM lancamentos ORDER BY data_vencimento DESC, id DESC", conn)
+        df = read_sql_df("SELECT * FROM lancamentos ORDER BY data_vencimento DESC, id DESC", conn)
     conn.close()
     if not df.empty:
         if 'categoria_503020' not in df.columns and 'categoria' in df.columns:
@@ -534,7 +548,7 @@ def obter_resumo_kpis(user_id, ano=None, mes=None):
 
 def zerar_patrimonio(user_id):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("DELETE FROM patrimonio WHERE user_id = ?", (user_id,))
     cursor.execute("DELETE FROM historico_patrimonio WHERE user_id = ?", (user_id,))
@@ -543,10 +557,10 @@ def zerar_patrimonio(user_id):
 
 def listar_patrimonio(user_id):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     
-    df = pd.read_sql_query("SELECT * FROM patrimonio WHERE user_id = ? ORDER BY id ASC", conn, params=[user_id])
+    df = read_sql_df("SELECT * FROM patrimonio WHERE user_id = ? ORDER BY id ASC", conn, params=[user_id])
     conn.close()
     return df
 
@@ -554,7 +568,7 @@ def atualizar_patrimonio(user_id, ativo, novo_saldo, data_atualizacao=None):
     init_db()
     if data_atualizacao is None:
         data_atualizacao = datetime.now().strftime("%Y-%m-%d")
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute('''
         UPDATE patrimonio 
@@ -572,18 +586,18 @@ def atualizar_patrimonio(user_id, ativo, novo_saldo, data_atualizacao=None):
 
 def adicionar_ativo(user_id, nome_ativo, saldo=0.0):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     hoje_str = datetime.now().strftime("%Y-%m-%d")
     try:
         cursor.execute('INSERT INTO patrimonio (user_id, ativo, saldo, data_atualizacao) VALUES (?, ?, ?, ?)', (user_id, nome_ativo.strip(), float(saldo), hoje_str))
         conn.commit()
-    except sqlite3.IntegrityError:
-        pass
+    except DBIntegrityError:
+        conn.rollback()
     conn.close()
 
 def excluir_ativo(user_id, nome_ativo):
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute('DELETE FROM patrimonio WHERE user_id = ? AND ativo = ?', (user_id, nome_ativo))
     conn.commit()
@@ -593,7 +607,7 @@ def excluir_ativo(user_id, nome_ativo):
 
 def registrar_historico_patrimonio(user_id, total, data_registro=None):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     
     # Normalizar rigorosamente para o 1º dia do mês (AAAA-MM-01)
@@ -627,8 +641,8 @@ def registrar_historico_patrimonio(user_id, total, data_registro=None):
 
 def listar_historico_patrimonio(user_id):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
-    df = pd.read_sql_query("SELECT * FROM historico_patrimonio WHERE user_id = ? ORDER BY data_registro ASC", conn, params=[user_id])
+    conn = db_connect(DB_NAME)
+    df = read_sql_df("SELECT * FROM historico_patrimonio WHERE user_id = ? ORDER BY data_registro ASC", conn, params=[user_id])
     conn.close()
     if not df.empty:
         df['competencia_mes'] = pd.to_datetime(df['data_registro']).dt.strftime('%Y-%m-01')
@@ -638,7 +652,7 @@ def listar_historico_patrimonio(user_id):
     return df
 
 def excluir_historico_patrimonio(user_id, id_hist):
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("DELETE FROM historico_patrimonio WHERE id = ? AND user_id = ?", (id_hist, user_id))
     conn.commit()
@@ -661,7 +675,7 @@ ICONES_SONHOS = [
 
 def listar_sonhos(user_id):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     # Sincronizar valor_atual com o saldo do ativo_vinculado no patrimônio (se existir)
     cursor.execute('''
@@ -673,13 +687,13 @@ def listar_sonhos(user_id):
           AND EXISTS (SELECT 1 FROM patrimonio p WHERE p.user_id = sonhos_metas.user_id AND p.ativo = sonhos_metas.ativo_vinculado)
     ''', (user_id,))
     conn.commit()
-    df = pd.read_sql_query("SELECT * FROM sonhos_metas WHERE user_id = ? ORDER BY id ASC", conn, params=[user_id])
+    df = read_sql_df("SELECT * FROM sonhos_metas WHERE user_id = ? ORDER BY id ASC", conn, params=[user_id])
     conn.close()
     return df
 
 def criar_sonho(user_id, titulo, icone, valor_alvo, valor_inicial=0.0, ativo_vinculado="", aporte_mensal_planejado=0.0, data_limite="", criar_caixinha_patrimonio=True):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     hoje_str = datetime.now().strftime("%Y-%m-%d")
     titulo_limpo = titulo.strip()
@@ -733,7 +747,7 @@ def aportar_sonho(user_id, id_sonho, valor_aporte, registrar_lancamento=True, ba
     elif isinstance(data_aporte, (date, datetime)):
         data_aporte = data_aporte.strftime("%Y-%m-%d")
 
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute(
         "SELECT titulo, icone, valor_alvo, valor_atual, ativo_vinculado FROM sonhos_metas WHERE id = ? AND user_id = ?",
@@ -814,7 +828,7 @@ def aportar_sonho(user_id, id_sonho, valor_aporte, registrar_lancamento=True, ba
     }
 
 def excluir_sonho(user_id, id_sonho):
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("DELETE FROM sonhos_metas WHERE id = ? AND user_id = ?", (int(id_sonho), user_id))
     conn.commit()
@@ -824,7 +838,7 @@ def excluir_sonho(user_id, id_sonho):
 
 def obter_saldo_inicial(user_id, banco="Itaú", ano=2026):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("SELECT valor FROM saldo_inicial WHERE user_id = ? AND banco = ? AND ano = ?", (user_id, banco, ano))
     row = cursor.fetchone()
@@ -833,7 +847,7 @@ def obter_saldo_inicial(user_id, banco="Itaú", ano=2026):
 
 def salvar_saldo_inicial(user_id, banco, ano, valor):
     init_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("SELECT id FROM saldo_inicial WHERE user_id = ? AND banco = ? AND ano = ?", (user_id, banco, ano))
     row = cursor.fetchone()
@@ -884,7 +898,7 @@ def processar_e_importar_csv(user_id, arquivo_upload, conta_padrao="Conta Princi
         cols_encontradas = list(df.columns)
         return False, f"Não foi possível identificar colunas de Data, Descrição e Valor. Colunas encontradas: {cols_encontradas}", 0
 
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     importados = 0
 
@@ -957,8 +971,13 @@ def processar_e_importar_csv(user_id, arquivo_upload, conta_padrao="Conta Princi
 
 # ----------------- BLOCO DE ANOTAÇÕES & LEMBRETES DE VENCIMENTOS (INDEPENDENTE DO EXTRATO) -----------------
 
-def init_anotacoes_db():
-    conn = sqlite3.connect(DB_NAME)
+def init_anotacoes_db(force: bool = False):
+    global _ANOT_DB_READY_KEY
+    target_key = get_db_target_key(DB_NAME)
+    if not force and _ANOT_DB_READY_KEY == target_key:
+        return
+
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS anotacoes_vencimentos (
@@ -988,6 +1007,7 @@ def init_anotacoes_db():
     ''')
     conn.commit()
     conn.close()
+    _ANOT_DB_READY_KEY = target_key
 
 
 CONFIG_COMERCIAL_PADRAO = {
@@ -1012,7 +1032,7 @@ CONFIG_COMERCIAL_PADRAO = {
 
 def obter_config_comercial() -> dict:
     init_anotacoes_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("SELECT chave, valor FROM config_comercial")
     salvos = dict(cursor.fetchall())
@@ -1026,7 +1046,7 @@ def obter_config_comercial() -> dict:
 
 def salvar_config_comercial(novos_dados: dict):
     init_anotacoes_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     for k, v in novos_dados.items():
         cursor.execute(
@@ -1039,8 +1059,8 @@ def salvar_config_comercial(novos_dados: dict):
 
 def listar_anotacoes_vencimentos(user_id=1):
     init_anotacoes_db()
-    conn = sqlite3.connect(DB_NAME)
-    df = pd.read_sql_query(
+    conn = db_connect(DB_NAME)
+    df = read_sql_df(
         "SELECT * FROM anotacoes_vencimentos WHERE user_id = ? ORDER BY CASE WHEN status_lembrete = 'Pendente' THEN 0 ELSE 1 END, data_vencimento ASC, id DESC",
         conn,
         params=[user_id]
@@ -1051,7 +1071,7 @@ def listar_anotacoes_vencimentos(user_id=1):
 
 def adicionar_anotacao_vencimento(user_id, descricao, data_vencimento, valor_estimado=0.0, observacao="", recorrente_mensal=0):
     init_anotacoes_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     agora_str = datetime.now().strftime("%Y-%m-%d %H:%M")
     cursor.execute('''
@@ -1065,7 +1085,7 @@ def adicionar_anotacao_vencimento(user_id, descricao, data_vencimento, valor_est
 
 def atualizar_status_anotacao(user_id, id_anotacao, novo_status="Pago"):
     init_anotacoes_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("UPDATE anotacoes_vencimentos SET status_lembrete = ? WHERE id = ? AND user_id = ?", (novo_status, int(id_anotacao), int(user_id)))
     conn.commit()
@@ -1074,7 +1094,7 @@ def atualizar_status_anotacao(user_id, id_anotacao, novo_status="Pago"):
 
 def atualizar_anotacao_completa(user_id, id_anotacao, descricao, data_vencimento, valor_estimado, observacao, status_lembrete, recorrente_mensal=0):
     init_anotacoes_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute('''
         UPDATE anotacoes_vencimentos
@@ -1087,7 +1107,7 @@ def atualizar_anotacao_completa(user_id, id_anotacao, descricao, data_vencimento
 
 def excluir_anotacao_vencimento(user_id, id_anotacao):
     init_anotacoes_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("DELETE FROM anotacoes_vencimentos WHERE id = ? AND user_id = ?", (int(id_anotacao), int(user_id)))
     conn.commit()
@@ -1096,7 +1116,7 @@ def excluir_anotacao_vencimento(user_id, id_anotacao):
 
 def obter_bloco_notas_livre(user_id=1):
     init_anotacoes_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("SELECT conteudo, atualizado_em FROM bloco_notas_livre WHERE user_id = ?", (int(user_id),))
     row = cursor.fetchone()
@@ -1108,7 +1128,7 @@ def obter_bloco_notas_livre(user_id=1):
 
 def salvar_bloco_notas_livre(user_id, conteudo):
     init_anotacoes_db()
-    conn = sqlite3.connect(DB_NAME)
+    conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     agora_str = datetime.now().strftime("%d/%m/%Y %H:%M")
     cursor.execute('''
