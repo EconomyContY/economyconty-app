@@ -55,6 +55,7 @@ _TABELAS_COM_ID = {
     "saldo_inicial",
     "sonhos_metas",
     "anotacoes_vencimentos",
+    "pagamentos_asaas",
 }
 
 

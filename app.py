@@ -9,11 +9,13 @@ import db_engine
 import database
 import auth
 import termo_piloto
+import asaas_gateway
 try:
     importlib.reload(db_engine)
     importlib.reload(database)
     importlib.reload(auth)
     importlib.reload(termo_piloto)
+    importlib.reload(asaas_gateway)
 except Exception:
     pass
 
@@ -25,7 +27,11 @@ from auth import (
     cadastrar_participante_piloto, registrar_assinatura_termo,
     obter_assinatura_usuario, listar_assinaturas_termo, atualizar_status_email_termo,
     solicitar_codigo_recuperacao, redefinir_senha_com_codigo,
-    redefinir_senha_por_cpf_termo, admin_resetar_senha_usuario
+    redefinir_senha_por_cpf_termo, admin_resetar_senha_usuario,
+    obter_status_assinatura_usuario, registrar_pagamento_asaas,
+    obter_ultimo_pagamento_pendente, listar_pagamentos_usuario,
+    listar_todos_pagamentos_asaas, ativar_plano_por_pagamento,
+    atualizar_status_pagamento_asaas, sincronizar_pagamentos_usuario_asaas
 )
 from database import (
     init_db, adicionar_lancamento, excluir_lancamento, 
@@ -601,6 +607,13 @@ if not st.session_state.usuario_logado:
                 else:
                     sucesso, uid, nome, plano = verificar_credenciais(identificador, senha)
                     if sucesso:
+                        try:
+                            ok_sync_pg, msg_sync_pg, det_sync_pg = sincronizar_pagamentos_usuario_asaas(uid)
+                            if ok_sync_pg and det_sync_pg.get("plano"):
+                                plano = det_sync_pg["plano"]
+                                st.session_state["toast_plano_ativado"] = msg_sync_pg
+                        except Exception:
+                            pass
                         st.session_state.usuario_logado = True
                         st.session_state.user_id = uid
                         st.session_state.nome_usuario = nome
@@ -1677,8 +1690,193 @@ elif "Planos" in menu or "Consultoria" in menu:
     url_vip = cfg_p.get("link_checkout_vip") or f"https://wa.me/{wpp_digits}?text=Ol%C3%A1%20Emanuela!%20Quero%20contratar%20o%20Plano%20VIP%20(App%20EconomyContY%20%2B%20Consultoria%20Financeira%2050/30/20%20e%20IRPF)."
     url_duvidas = f"https://wa.me/{wpp_digits}?text=Ol%C3%A1%20Emanuela!%20Estou%20testando%20o%20EconomyContY%20e%20gostaria%20de%20tirar%20uma%20d%C3%BAvida%20sobre%20os%20planos."
 
+    _asaas_cfg_pl = asaas_gateway.obter_config_asaas(cfg_p)
+    _asaas_ativo = _asaas_cfg_pl["configurado"]
+    _st_ass_usr = obter_status_assinatura_usuario(user_id)
+    if _st_ass_usr.get("plano"):
+        st.session_state.plano_usuario = _st_ass_usr["plano"]
+
+    if st.session_state.get("toast_plano_ativado"):
+        st.balloons()
+        st.success(st.session_state.pop("toast_plano_ativado"))
+
+    # Helper para exibir caixa de cobrança Pix/Cartão ativa com botão de verificação automática
+    def _render_cobranca_asaas_ativa(pag_dict: dict):
+        import base64 as _b64_pix
+        st.markdown(f"""
+        <div style="background: linear-gradient(145deg, rgba(16, 185, 129, 0.14), rgba(14, 54, 70, 0.90)); border: 1.5px solid #10B981; border-radius: 16px; padding: 18px 20px; margin-bottom: 14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <div>
+                    <span style="background:#10B981; color:#041418; font-size:0.72rem; font-weight:900; padding:3px 10px; border-radius:999px;">
+                        ⏳ COBRANÇA ASAAS AGUARDANDO PAGAMENTO
+                    </span>
+                    <div style="font-size:1.15rem; font-weight:800; color:#FFFFFF; margin-top:6px;">
+                        {pag_dict['plano_nome']} — <span style="color:#FFDE7A;">R$ {pag_dict['valor']:,.2f}</span>
+                    </div>
+                    <div style="font-size:0.80rem; color:#CBD5E1; margin-top:2px;">
+                        Código Asaas: <code>{pag_dict['asaas_payment_id']}</code> • Forma: <b>{pag_dict['billing_type']}</b>
+                    </div>
+                </div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        c_pix_img, c_pix_act = st.columns([1.0, 1.8], vertical_alignment="center")
+        with c_pix_img:
+            if pag_dict.get("pix_encoded_image"):
+                try:
+                    img_bytes = _b64_pix.b64decode(pag_dict["pix_encoded_image"])
+                    st.image(img_bytes, caption="Escaneie o QR Code no app do seu banco", width=230)
+                except Exception:
+                    st.info("Use o código Pix Copia e Cola ou o link seguro ao lado.")
+            else:
+                st.info("💳 Clique no botão **Abrir Checkout Seguro Asaas** ao lado para concluir no Cartão de Crédito ou Pix.")
+        with c_pix_act:
+            if pag_dict.get("pix_payload"):
+                st.markdown("**📋 Pix Copia e Cola (toque no ícone no canto para copiar):**")
+                st.code(pag_dict["pix_payload"], language="text")
+            if pag_dict.get("invoice_url"):
+                st.link_button("🔒 ABRIR FATURA / CHECKOUT SEGURO ASAAS", pag_dict["invoice_url"], use_container_width=True, type="primary")
+            st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
+            c_chk1, c_chk2 = st.columns([2.0, 1.0])
+            with c_chk1:
+                if st.button("✅ JÁ PAGUEI — VERIFICAR E LIBERAR MEU PLANO AGORA", key=f"btn_chk_pay_{pag_dict['asaas_payment_id']}", type="primary", use_container_width=True):
+                    with st.spinner("Consultando confirmação no Asaas em tempo real..."):
+                        ok_q, info_q, err_q = asaas_gateway.consultar_status_pagamento_asaas(pag_dict["asaas_payment_id"])
+                    if not ok_q:
+                        st.error(f"Não foi possível consultar agora: {err_q}")
+                    elif info_q.get("aprovado"):
+                        ok_at, msg_at, det_at = ativar_plano_por_pagamento(
+                            pag_dict["asaas_payment_id"],
+                            novo_status=info_q["status"],
+                            pago_em=info_q.get("pago_em", ""),
+                        )
+                        if ok_at:
+                            st.session_state.plano_usuario = det_at.get("plano", st.session_state.plano_usuario)
+                            st.session_state["plano_checkout_sel"] = None
+                            st.session_state["toast_plano_ativado"] = msg_at
+                            st.rerun()
+                        else:
+                            st.error(msg_at)
+                    elif info_q.get("cancelado"):
+                        atualizar_status_pagamento_asaas(pag_dict["asaas_payment_id"], info_q["status"])
+                        st.warning("Esta cobrança foi cancelada ou estornada. Você pode gerar uma nova abaixo.")
+                        st.rerun()
+                    else:
+                        st.info(f"⏳ Status atual no Asaas: **{info_q.get('status', 'PENDING')}**. Assim que o Pix ou cartão compensar (geralmente em poucos segundos), clique novamente aqui!")
+            with c_chk2:
+                if st.button("🔄 Gerar outra opção", key=f"btn_cancel_view_{pag_dict['asaas_payment_id']}", use_container_width=True):
+                    atualizar_status_pagamento_asaas(pag_dict["asaas_payment_id"], "CANCELLED_BY_USER")
+                    st.rerun()
+
+    # TELA DE CHECKOUT INTEGRADO ASAAS (QUANDO UM PLANO FOI CLICADO)
+    _plano_ck = st.session_state.get("plano_checkout_sel")
+    if _asaas_ativo and _plano_ck in asaas_gateway.PLANOS_CATALOGO:
+        _p_meta = asaas_gateway.PLANOS_CATALOGO[_plano_ck]
+        _val_num = asaas_gateway.parse_valor_brl(cfg_p.get(_p_meta["chave_preco"]), _p_meta["valor_padrao"])
+
+        c_bk_ck, c_hd_ck = st.columns([1.0, 3.0], vertical_alignment="center")
+        with c_bk_ck:
+            if st.button("⬅️ Voltar aos Planos", key="btn_voltar_planos_ck", use_container_width=True):
+                st.session_state["plano_checkout_sel"] = None
+                st.rerun()
+        with c_hd_ck:
+            _tag_amb = "🧪 MODO SANDBOX (TESTE)" if _asaas_cfg_pl["env"] == "sandbox" else "🔒 PAGAMENTO SEGURO ASAAS"
+            st.markdown(f"""
+            <div style="background: rgba(14, 54, 70, 0.85); border: 1.5px solid #D4AF37; border-radius: 12px; padding: 10px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <div style="font-size:1.05rem; font-weight:800; color:#FFFFFF;">
+                    {_p_meta['nome']} — <span style="color:#FFDE7A;">R$ {_val_num:,.2f}</span>
+                </div>
+                <span style="background:#D4AF37; color:#041418; font-size:0.72rem; font-weight:900; padding:3px 10px; border-radius:999px;">{_tag_amb}</span>
+            </div>
+            """, unsafe_allow_html=True)
+
+        st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+        _pag_pend_ck = obter_ultimo_pagamento_pendente(user_id)
+        if _pag_pend_ck and _pag_pend_ck["plano_codigo"] == _plano_ck:
+            _render_cobranca_asaas_ativa(_pag_pend_ck)
+        else:
+            st.caption("Preencha seus dados de cobrança abaixo. Nenhum dado de cartão é solicitado aqui — o pagamento é processado com criptografia bancária oficial do **Asaas** e seu plano é liberado automaticamente.")
+            _ass_termo_usr = obter_assinatura_usuario(user_id)
+            _cpf_prefill = (_ass_termo_usr or {}).get("cpf", "")
+            with st.form("form_checkout_asaas"):
+                ck1, ck2 = st.columns(2)
+                with ck1:
+                    ck_nome = st.text_input("Nome Completo *", value=_st_ass_usr.get("nome") or nome_usuario)
+                    ck_cpf = st.text_input("CPF ou CNPJ *", value=_cpf_prefill, placeholder="000.000.000-00")
+                with ck2:
+                    ck_email = st.text_input("E-mail para Recibo *", value=_st_ass_usr.get("email") or "", placeholder="seuemail@email.com")
+                    ck_tel = st.text_input("WhatsApp com DDD (Opcional)", placeholder="(62) 99999-9999")
+
+                if _plano_ck == "mensal":
+                    opcoes_forma = [
+                        "⚡ Pix Instantâneo (30 dias — QR Code na hora)",
+                        "💳 Assinatura Mensal Automática (Cartão ou Pix no Checkout Asaas)",
+                    ]
+                else:
+                    opcoes_forma = [
+                        "⚡ Pix à Vista (Liberação Imediata — QR Code na hora)",
+                        "💳 Cartão de Crédito (à vista ou até 12x no Checkout Seguro Asaas)",
+                    ]
+                ck_forma = st.radio("Forma de Pagamento:", opcoes_forma, horizontal=False)
+                ck_parcelas = 1
+                if "Cartão de Crédito" in ck_forma:
+                    ck_parcelas = st.selectbox("Número de parcelas no cartão:", list(range(1, 13)), format_func=lambda n: f"{n}x" + (" (à vista)" if n == 1 else " no cartão"))
+
+                if st.form_submit_button(f"🔒 GERAR PAGAMENTO SEGURO — R$ {_val_num:,.2f}", type="primary", use_container_width=True):
+                    if not ck_nome.strip() or not ck_cpf.strip():
+                        st.warning("⚠️ Informe seu Nome Completo e CPF/CNPJ válido.")
+                    else:
+                        with st.spinner("Gerando cobrança segura no Asaas..."):
+                            ok_cli, cus_id, err_cli = asaas_gateway.garantir_cliente_asaas(
+                                nome=ck_nome,
+                                cpf_cnpj=ck_cpf,
+                                email=ck_email,
+                                telefone=ck_tel,
+                                external_reference=f"economyconty_uid_{user_id}",
+                            )
+                            if not ok_cli:
+                                st.error(f"❌ {err_cli}")
+                            else:
+                                if "Pix" in ck_forma and "Assinatura" not in ck_forma:
+                                    bt_escolhido = "PIX"
+                                elif "Assinatura" in ck_forma:
+                                    bt_escolhido = "SUBSCRIPTION"
+                                else:
+                                    bt_escolhido = "UNDEFINED"
+
+                                ok_cob, dados_cob, err_cob = asaas_gateway.criar_cobranca_plano_asaas(
+                                    customer_id=cus_id,
+                                    plano_codigo=_plano_ck,
+                                    valor=_val_num,
+                                    billing_type=bt_escolhido,
+                                    external_reference=f"economyconty_uid_{user_id}_{_plano_ck}",
+                                    parcelas_cartao=ck_parcelas,
+                                )
+                                if not ok_cob:
+                                    st.error(f"❌ {err_cob}")
+                                else:
+                                    registrar_pagamento_asaas(
+                                        user_id=user_id,
+                                        usuario=_st_ass_usr.get("usuario") or nome_usuario,
+                                        plano_codigo=_plano_ck,
+                                        plano_nome=_p_meta["nome"],
+                                        valor=dados_cob["valor"],
+                                        validade_dias=_p_meta["validade_dias"],
+                                        billing_type=dados_cob["billing_type"],
+                                        asaas_customer_id=cus_id,
+                                        asaas_payment_id=dados_cob["payment_id"],
+                                        asaas_subscription_id=dados_cob.get("subscription_id", ""),
+                                        status=dados_cob["status"],
+                                        invoice_url=dados_cob.get("invoice_url", ""),
+                                        pix_payload=dados_cob.get("pix_payload", ""),
+                                        pix_encoded_image=dados_cob.get("pix_encoded_image", ""),
+                                    )
+                                    st.rerun()
+        st.stop()
+
     st.markdown("""
-    <div style="margin-bottom: 1.2rem; padding-bottom: 0.8rem; border-bottom: 1px solid rgba(212, 175, 55, 0.25);">
+    <div style="margin-bottom: 1.0rem; padding-bottom: 0.8rem; border-bottom: 1px solid rgba(212, 175, 55, 0.25);">
         <h1 style="margin: 0; font-size: 2.05rem; font-weight: 800; background: linear-gradient(90deg, #F9FAFB, #FFDE7A); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
             👑 Planos de Assinatura & Consultoria Financeira VIP
         </h1>
@@ -1687,6 +1885,26 @@ elif "Planos" in menu or "Consultoria" in menu:
         </p>
     </div>
     """, unsafe_allow_html=True)
+
+    # Banner do status atual da assinatura do usuário
+    _exp_txt = ""
+    if _st_ass_usr.get("plano_expira_em"):
+        _dr = _st_ass_usr.get("dias_restantes")
+        if _dr is not None and _dr >= 0:
+            _exp_txt = f" • Válido até <b>{_st_ass_usr['plano_expira_em']}</b> ({_dr} dias restantes)"
+        elif _dr is not None:
+            _exp_txt = f" • <span style='color:#FCA5A5;'>Expirado em {_st_ass_usr['plano_expira_em']} — renove abaixo!</span>"
+    st.markdown(f"""
+    <div style="background: rgba(14, 54, 70, 0.55); border: 1px solid rgba(212, 175, 55, 0.35); border-radius: 12px; padding: 10px 16px; margin-bottom: 14px; font-size: 0.88rem; color: #E2EEF0;">
+        🎫 <b>Seu plano atual:</b> <span style="color:#FFDE7A; font-weight:800;">{_st_ass_usr.get('plano', st.session_state.plano_usuario)}</span>{_exp_txt}
+    </div>
+    """, unsafe_allow_html=True)
+
+    # Se houver cobrança Asaas pendente do usuário, mostra logo no topo para pagamento/liberação rápida
+    if _asaas_ativo:
+        _pag_pend_topo = obter_ultimo_pagamento_pendente(user_id)
+        if _pag_pend_topo:
+            _render_cobranca_asaas_ativa(_pag_pend_topo)
 
     col_pl1, col_pl2, col_pl3 = st.columns(3, gap="medium")
 
@@ -1724,7 +1942,12 @@ elif "Planos" in menu or "Consultoria" in menu:
         </div>
         """, unsafe_allow_html=True)
         st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
-        st.link_button(f"📅 Assinar Plano Mensal ({cfg_p['preco_mensal']})", url_mensal, use_container_width=True)
+        if _asaas_ativo:
+            if st.button(f"📅 Assinar Plano Mensal ({cfg_p['preco_mensal']})", key="btn_ck_asaas_mensal", use_container_width=True):
+                st.session_state["plano_checkout_sel"] = "mensal"
+                st.rerun()
+        else:
+            st.link_button(f"📅 Assinar Plano Mensal ({cfg_p['preco_mensal']})", url_mensal, use_container_width=True)
 
     with col_pl2:
         st.markdown(f"""
@@ -1765,7 +1988,12 @@ elif "Planos" in menu or "Consultoria" in menu:
         </div>
         """, unsafe_allow_html=True)
         st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
-        st.link_button(f"🔥 Garantir Oferta Anual ({cfg_p['preco_anual_por']})", url_anual, use_container_width=True, type="primary")
+        if _asaas_ativo:
+            if st.button(f"🔥 Garantir Oferta Anual ({cfg_p['preco_anual_por']})", key="btn_ck_asaas_anual", use_container_width=True, type="primary"):
+                st.session_state["plano_checkout_sel"] = "anual"
+                st.rerun()
+        else:
+            st.link_button(f"🔥 Garantir Oferta Anual ({cfg_p['preco_anual_por']})", url_anual, use_container_width=True, type="primary")
 
     with col_pl3:
         st.markdown(f"""
@@ -1805,7 +2033,12 @@ elif "Planos" in menu or "Consultoria" in menu:
         </div>
         """, unsafe_allow_html=True)
         st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
-        st.link_button(f"👑 Quero o Plano VIP + Consultoria ({cfg_p['preco_vip_por']})", url_vip, use_container_width=True, type="primary")
+        if _asaas_ativo:
+            if st.button(f"👑 Quero o Plano VIP + Consultoria ({cfg_p['preco_vip_por']})", key="btn_ck_asaas_vip", use_container_width=True, type="primary"):
+                st.session_state["plano_checkout_sel"] = "vip"
+                st.rerun()
+        else:
+            st.link_button(f"👑 Quero o Plano VIP + Consultoria ({cfg_p['preco_vip_por']})", url_vip, use_container_width=True, type="primary")
 
     st.markdown("<div style='height: 14px;'></div>", unsafe_allow_html=True)
     c_gar, c_wpp = st.columns([2.2, 1.0], vertical_alignment="center")
@@ -1817,6 +2050,16 @@ elif "Planos" in menu or "Consultoria" in menu:
         """, unsafe_allow_html=True)
     with c_wpp:
         st.link_button("💬 Tirar Dúvidas no WhatsApp", url_duvidas, use_container_width=True)
+
+    _hist_pags_u = listar_pagamentos_usuario(user_id)
+    if _hist_pags_u:
+        with st.expander(f"🧾 Histórico de Meus Pagamentos ({len(_hist_pags_u)})", expanded=False):
+            for _hp in _hist_pags_u:
+                _ic_hp = "✅" if _hp["plano_ativado"] else ("⏳" if _hp["status"] in ("PENDING", "OVERDUE") else "❌")
+                st.markdown(
+                    f"{_ic_hp} **{_hp['plano_nome']}** — R$ {_hp['valor']:,.2f} • `{_hp['billing_type']}` • "
+                    f"Status: `{_hp['status']}` • Em: `{_hp['criado_em']}`"
+                )
 
 elif "Minha Conta" in menu:
     st.markdown("<h2 class='brand-title' style='margin-bottom: 5px;'>Minha Conta & Segurança</h2>", unsafe_allow_html=True)
@@ -1916,6 +2159,123 @@ elif "Minha Conta" in menu:
                 })
                 st.success("✅ Preços e links de pagamento atualizados com sucesso na Vitrine de Planos!")
                 st.rerun()
+
+    st.markdown("---")
+    st.markdown("#### 💳 Gateway de Pagamentos Asaas (Pix, Cartão & Liberação Automática de Planos)")
+    st.caption("Conecte sua conta **Asaas** para gerar QR Code Pix, Cartão até 12x e Assinaturas Mensais direto dentro da aba **👑 Planos**, liberando automaticamente o plano do cliente no Neon PostgreSQL assim que o pagamento for confirmado.")
+
+    _asaas_adm = asaas_gateway.obter_config_asaas(cfg_atual_adm)
+    tab_as_cfg, tab_as_vendas, tab_as_guia = st.tabs([
+        "⚙️ Conectar & Testar Asaas",
+        "💰 Vendas & Assinaturas",
+        "📖 Passo a Passo Asaas",
+    ])
+
+    with tab_as_cfg:
+        if _asaas_adm["configurado"]:
+            _lbl_orig = "Secrets do Streamlit Cloud (Recomendado)" if _asaas_adm["origem"] == "secrets" else ("Variável de Ambiente" if _asaas_adm["origem"] == "env" else "Banco Neon/SQLite")
+            _lbl_amb = "🚀 PRODUÇÃO (Dinheiro Real)" if _asaas_adm["env"] == "production" else "🧪 SANDBOX (Ambiente de Testes Gratuito)"
+            st.success(f"✅ **Gateway Asaas Conectado** • Ambiente: **{_lbl_amb}** • Origem da Chave: `{_lbl_orig}`")
+        else:
+            st.info("🔌 Gateway Asaas ainda não conectado. Cole sua chave `ASAAS_API_KEY` nos **Secrets do Streamlit Cloud** (recomendado) ou informe abaixo para testar agora.")
+
+        with st.form("form_config_asaas_adm"):
+            ca1, ca2 = st.columns([1.0, 2.0])
+            with ca1:
+                _idx_env_as = 1 if _asaas_adm["env"] == "production" else 0
+                in_as_env = st.selectbox(
+                    "Ambiente Asaas:",
+                    ["sandbox", "production"],
+                    index=_idx_env_as,
+                    format_func=lambda x: "🧪 Sandbox (Testes Gratuitos)" if x == "sandbox" else "🚀 Produção (Dinheiro Real)",
+                    help="O app também detecta automaticamente pelo prefixo da chave ($aact_hmlg_ = Sandbox | $aact_prod_ = Produção)."
+                )
+            with ca2:
+                in_as_key = st.text_input(
+                    "🔑 Chave API do Asaas (opcional se já salvou ASAAS_API_KEY nos Secrets):",
+                    value=cfg_atual_adm.get("asaas_api_key", ""),
+                    type="password",
+                    placeholder="$aact_hmlg_... ou $aact_prod_..."
+                )
+            cb_as1, cb_as2 = st.columns(2)
+            with cb_as1:
+                btn_salvar_as = st.form_submit_button("💾 Salvar Configuração Asaas", use_container_width=True)
+            with cb_as2:
+                btn_testar_as = st.form_submit_button("🧪 Salvar e Testar Conexão Agora", use_container_width=True)
+
+            if btn_salvar_as or btn_testar_as:
+                _db_cfg_adm.salvar_config_comercial({
+                    "asaas_env": in_as_env,
+                    "asaas_api_key": in_as_key.strip(),
+                })
+                if btn_testar_as:
+                    chave_teste = in_as_key.strip() or _asaas_adm["api_key"]
+                    ok_as, msg_as, _ = asaas_gateway.testar_conexao_asaas(api_key=chave_teste, env=in_as_env)
+                    if ok_as:
+                        st.success(f"✅ {msg_as}")
+                    else:
+                        st.error(f"❌ {msg_as}")
+                else:
+                    st.success("✅ Configuração Asaas salva com sucesso!")
+                    st.rerun()
+
+    with tab_as_vendas:
+        todos_pags_as = listar_todos_pagamentos_asaas()
+        pagos_as = [p for p in todos_pags_as if p["plano_ativado"]]
+        pend_as = [p for p in todos_pags_as if p["status"] in ("PENDING", "AWAITING_RISK_ANALYSIS", "OVERDUE") and not p["plano_ativado"]]
+        receita_conf = sum(p["valor"] for p in pagos_as)
+
+        km_a1, km_a2, km_a3 = st.columns(3)
+        km_a1.metric("💰 Receita Confirmada", f"R$ {receita_conf:,.2f}")
+        km_a2.metric("✅ Pagamentos Liberados", f"{len(pagos_as)}")
+        km_a3.metric("⏳ Aguardando Pagamento", f"{len(pend_as)}")
+
+        if pend_as and _asaas_adm["configurado"]:
+            if st.button("🔄 Sincronizar Todos os Pendentes com o Asaas Agora", key="btn_sync_all_asaas", use_container_width=True, type="primary"):
+                liberados_n = 0
+                with st.spinner("Consultando cobranças pendentes no Asaas..."):
+                    for pp in pend_as:
+                        ok_s, info_s, _ = asaas_gateway.consultar_status_pagamento_asaas(pp["asaas_payment_id"])
+                        if ok_s and info_s.get("aprovado"):
+                            ok_at, _, _ = ativar_plano_por_pagamento(pp["asaas_payment_id"], novo_status=info_s["status"], pago_em=info_s.get("pago_em", ""))
+                            if ok_at:
+                                liberados_n += 1
+                        elif ok_s and info_s.get("status") and info_s["status"] != pp["status"]:
+                            atualizar_status_pagamento_asaas(pp["asaas_payment_id"], info_s["status"])
+                st.success(f"✅ Sincronização concluída! {liberados_n} plano(s) liberado(s) automaticamente.")
+                st.rerun()
+
+        if not todos_pags_as:
+            st.caption("Nenhuma cobrança gerada pelo Gateway Asaas ainda. Assim que um cliente clicar em assinar na aba **👑 Planos**, o pedido aparecerá aqui em tempo real.")
+        else:
+            for p_it in todos_pags_as[:30]:
+                cor_p_it = "#10B981" if p_it["plano_ativado"] else ("#F59E0B" if p_it["status"] in ("PENDING", "OVERDUE") else "#94A3B8")
+                ic_p_it = "✅ PAGO & LIBERADO" if p_it["plano_ativado"] else f"⏳ {p_it['status']}"
+                st.markdown(f"""
+                <div style="background: rgba(14,54,70,0.55); border: 1px solid {cor_p_it}; border-left: 5px solid {cor_p_it}; border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; font-size: 0.85rem;">
+                    <b>{p_it['nome']}</b> (<code>@{p_it['usuario']}</code>) • <b>{p_it['plano_nome']}</b> — <span style="color:#FFDE7A; font-weight:800;">R$ {p_it['valor']:,.2f}</span>
+                    &nbsp;|&nbsp; <span style="color:{cor_p_it}; font-weight:800;">{ic_p_it}</span>
+                    <div style="color:#94A3B8; font-size:0.76rem; margin-top:2px;">
+                        Asaas ID: <code>{p_it['asaas_payment_id']}</code> • Forma: {p_it['billing_type']} • Criado: {p_it['criado_em']}{(' • Pago em: ' + p_it['pago_em']) if p_it['pago_em'] else ''}
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+
+    with tab_as_guia:
+        st.markdown("""
+        **Como ativar seus recebimentos no Asaas em 3 passos:**
+        1. **Crie sua conta gratuita:**
+           - Para **testar sem gastar nada (Sandbox):** acesse `https://sandbox.asaas.com`
+           - Para **receber dinheiro real (Produção):** acesse `https://www.asaas.com` (CPF ou CNPJ/MEI)
+        2. **Gere sua Chave de API:**
+           - Dentro do painel do Asaas, vá em **Integrações** ➔ **Chaves de API** ➔ **Gerar nova chave de API** e copie a chave (começa com `$aact_hmlg_...` no Sandbox ou `$aact_prod_...` em Produção).
+        3. **Cole nos Secrets do Streamlit Cloud (mais seguro):**
+           - Em `https://share.streamlit.io` ➔ `⋮` ➔ **Settings** ➔ **Secrets**, adicione:
+           ```toml
+           ASAAS_API_KEY = "$aact_prod_SUA_CHAVE_AQUI"
+           ```
+           *(O EconomyContY detecta automaticamente se é Sandbox ou Produção pelo prefixo da chave!)*
+        """)
 
     st.markdown("---")
     st.markdown("#### 📜 Central de Termos Piloto Assinados, Acessos & Envio Automático por E-mail")

@@ -69,6 +69,12 @@ def init_auth_db(force: bool = False):
         c.execute("ALTER TABLE usuarios ADD COLUMN exige_termo_piloto INTEGER DEFAULT 1")
     if "termo_piloto_assinado" not in cols_usr:
         c.execute("ALTER TABLE usuarios ADD COLUMN termo_piloto_assinado INTEGER DEFAULT 0")
+    if "plano_expira_em" not in cols_usr:
+        c.execute("ALTER TABLE usuarios ADD COLUMN plano_expira_em TEXT DEFAULT ''")
+    if "asaas_customer_id" not in cols_usr:
+        c.execute("ALTER TABLE usuarios ADD COLUMN asaas_customer_id TEXT DEFAULT ''")
+    if "asaas_subscription_id" not in cols_usr:
+        c.execute("ALTER TABLE usuarios ADD COLUMN asaas_subscription_id TEXT DEFAULT ''")
 
     c.execute('''
         CREATE TABLE IF NOT EXISTS assinaturas_termo (
@@ -96,6 +102,30 @@ def init_auth_db(force: bool = False):
             expira_em TEXT NOT NULL,
             usado INTEGER DEFAULT 0,
             criado_em TEXT NOT NULL
+        )
+    ''')
+
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS pagamentos_asaas (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            usuario TEXT NOT NULL,
+            plano_codigo TEXT NOT NULL,
+            plano_nome TEXT NOT NULL,
+            valor REAL NOT NULL,
+            validade_dias INTEGER NOT NULL DEFAULT 30,
+            billing_type TEXT NOT NULL DEFAULT 'PIX',
+            asaas_customer_id TEXT DEFAULT '',
+            asaas_payment_id TEXT UNIQUE NOT NULL,
+            asaas_subscription_id TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'PENDING',
+            plano_ativado INTEGER NOT NULL DEFAULT 0,
+            invoice_url TEXT DEFAULT '',
+            pix_payload TEXT DEFAULT '',
+            pix_encoded_image TEXT DEFAULT '',
+            criado_em TEXT NOT NULL,
+            pago_em TEXT DEFAULT '',
+            atualizado_em TEXT NOT NULL
         )
     ''')
     
@@ -654,6 +684,342 @@ def admin_resetar_senha_usuario(user_id_alvo: int, nova_senha: str = "piloto2026
     conn.commit()
     conn.close()
     return True, f"✅ Senha redefinida para '{nova_senha}' com sucesso!"
+
+
+# ==============================================================================
+# GESTÃO DE PAGAMENTOS & ASSINATURAS AUTOMÁTICAS (GATEWAY ASAAS)
+# ==============================================================================
+
+def obter_status_assinatura_usuario(user_id: int) -> dict:
+    """Retorna o plano atual, validade e vínculo Asaas do usuário."""
+    from datetime import date
+    init_auth_db()
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    c.execute("""
+        SELECT COALESCE(plano, 'Gratuito'),
+               COALESCE(plano_expira_em, ''),
+               COALESCE(asaas_customer_id, ''),
+               COALESCE(asaas_subscription_id, ''),
+               usuario,
+               COALESCE(email, ''),
+               nome
+        FROM usuarios WHERE id = ?
+    """, (int(user_id),))
+    r = c.fetchone()
+    conn.close()
+    if not r:
+        return {
+            "plano": "Gratuito",
+            "plano_expira_em": "",
+            "dias_restantes": None,
+            "expirado": False,
+            "asaas_customer_id": "",
+            "asaas_subscription_id": "",
+            "usuario": "",
+            "email": "",
+            "nome": "",
+        }
+    plano, exp_str, cus_id, sub_id, usuario, email, nome = r
+    dias_restantes = None
+    expirado = False
+    if exp_str:
+        try:
+            dt_exp = datetime.strptime(exp_str[:10], "%Y-%m-%d").date()
+            dias_restantes = (dt_exp - date.today()).days
+            expirado = dias_restantes < 0
+        except ValueError:
+            pass
+    return {
+        "plano": plano,
+        "plano_expira_em": exp_str,
+        "dias_restantes": dias_restantes,
+        "expirado": expirado,
+        "asaas_customer_id": cus_id,
+        "asaas_subscription_id": sub_id,
+        "usuario": usuario,
+        "email": email,
+        "nome": nome,
+    }
+
+
+def registrar_pagamento_asaas(
+    user_id: int,
+    usuario: str,
+    plano_codigo: str,
+    plano_nome: str,
+    valor: float,
+    validade_dias: int,
+    billing_type: str,
+    asaas_customer_id: str,
+    asaas_payment_id: str,
+    asaas_subscription_id: str = "",
+    status: str = "PENDING",
+    invoice_url: str = "",
+    pix_payload: str = "",
+    pix_encoded_image: str = "",
+):
+    """Salva uma nova cobrança/assinatura Asaas no Neon/SQLite e vincula customer_id ao usuário."""
+    init_auth_db()
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    try:
+        c.execute('''
+            INSERT INTO pagamentos_asaas (
+                user_id, usuario, plano_codigo, plano_nome, valor, validade_dias,
+                billing_type, asaas_customer_id, asaas_payment_id, asaas_subscription_id,
+                status, plano_ativado, invoice_url, pix_payload, pix_encoded_image,
+                criado_em, pago_em, atualizado_em
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, '', ?)
+        ''', (
+            int(user_id), str(usuario).strip().lower(), str(plano_codigo), str(plano_nome),
+            float(valor), int(validade_dias), str(billing_type),
+            str(asaas_customer_id or ""), str(asaas_payment_id), str(asaas_subscription_id or ""),
+            str(status or "PENDING").upper(), str(invoice_url or ""),
+            str(pix_payload or ""), str(pix_encoded_image or ""),
+            agora, agora,
+        ))
+        reg_id = c.lastrowid
+        if asaas_customer_id:
+            c.execute("UPDATE usuarios SET asaas_customer_id = ? WHERE id = ?", (str(asaas_customer_id), int(user_id)))
+        if asaas_subscription_id:
+            c.execute("UPDATE usuarios SET asaas_subscription_id = ? WHERE id = ?", (str(asaas_subscription_id), int(user_id)))
+        conn.commit()
+        return reg_id
+    except DBIntegrityError:
+        conn.rollback()
+        return None
+    finally:
+        conn.close()
+
+
+def obter_ultimo_pagamento_pendente(user_id: int):
+    """Retorna a última cobrança pendente do usuário (para manter o QR Code/link acessível)."""
+    init_auth_db()
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    c.execute('''
+        SELECT id, user_id, usuario, plano_codigo, plano_nome, valor, validade_dias,
+               billing_type, asaas_customer_id, asaas_payment_id, asaas_subscription_id,
+               status, plano_ativado, invoice_url, pix_payload, pix_encoded_image,
+               criado_em, pago_em, atualizado_em
+        FROM pagamentos_asaas
+        WHERE user_id = ? AND status IN ('PENDING', 'AWAITING_RISK_ANALYSIS', 'OVERDUE')
+        ORDER BY id DESC
+        LIMIT 1
+    ''', (int(user_id),))
+    r = c.fetchone()
+    conn.close()
+    if not r:
+        return None
+    return {
+        "id": r[0], "user_id": r[1], "usuario": r[2], "plano_codigo": r[3],
+        "plano_nome": r[4], "valor": float(r[5]), "validade_dias": int(r[6]),
+        "billing_type": r[7], "asaas_customer_id": r[8], "asaas_payment_id": r[9],
+        "asaas_subscription_id": r[10], "status": r[11], "plano_ativado": bool(r[12]),
+        "invoice_url": r[13], "pix_payload": r[14], "pix_encoded_image": r[15],
+        "criado_em": r[16], "pago_em": r[17], "atualizado_em": r[18],
+    }
+
+
+def listar_pagamentos_usuario(user_id: int) -> list:
+    init_auth_db()
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    c.execute('''
+        SELECT id, plano_codigo, plano_nome, valor, validade_dias, billing_type,
+               asaas_payment_id, asaas_subscription_id, status, plano_ativado,
+               invoice_url, criado_em, pago_em
+        FROM pagamentos_asaas
+        WHERE user_id = ?
+        ORDER BY id DESC
+    ''', (int(user_id),))
+    rows = c.fetchall()
+    conn.close()
+    return [
+        {
+            "id": r[0], "plano_codigo": r[1], "plano_nome": r[2], "valor": float(r[3]),
+            "validade_dias": int(r[4]), "billing_type": r[5], "asaas_payment_id": r[6],
+            "asaas_subscription_id": r[7], "status": r[8], "plano_ativado": bool(r[9]),
+            "invoice_url": r[10], "criado_em": r[11], "pago_em": r[12],
+        }
+        for r in rows
+    ]
+
+
+def listar_todos_pagamentos_asaas() -> list:
+    init_auth_db()
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    c.execute('''
+        SELECT p.id, p.user_id, p.usuario, COALESCE(u.nome, p.usuario), p.plano_codigo,
+               p.plano_nome, p.valor, p.validade_dias, p.billing_type,
+               p.asaas_payment_id, p.asaas_subscription_id, p.status, p.plano_ativado,
+               p.invoice_url, p.criado_em, p.pago_em
+        FROM pagamentos_asaas p
+        LEFT JOIN usuarios u ON u.id = p.user_id
+        ORDER BY p.id DESC
+    ''')
+    rows = c.fetchall()
+    conn.close()
+    return [
+        {
+            "id": r[0], "user_id": r[1], "usuario": r[2], "nome": r[3],
+            "plano_codigo": r[4], "plano_nome": r[5], "valor": float(r[6]),
+            "validade_dias": int(r[7]), "billing_type": r[8], "asaas_payment_id": r[9],
+            "asaas_subscription_id": r[10], "status": r[11], "plano_ativado": bool(r[12]),
+            "invoice_url": r[13], "criado_em": r[14], "pago_em": r[15],
+        }
+        for r in rows
+    ]
+
+
+def atualizar_status_pagamento_asaas(asaas_payment_id: str, novo_status: str):
+    init_auth_db()
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    c.execute(
+        "UPDATE pagamentos_asaas SET status = ?, atualizado_em = ? WHERE asaas_payment_id = ?",
+        (str(novo_status).upper(), agora, str(asaas_payment_id))
+    )
+    conn.commit()
+    conn.close()
+
+
+def ativar_plano_por_pagamento(asaas_payment_id: str, novo_status: str = "RECEIVED", pago_em: str = "") -> tuple[bool, str, dict]:
+    """
+    Confirma um pagamento Asaas e ativa/estende automaticamente o plano do usuário.
+    Operação 100% idempotente: nunca soma dias duplicados se chamada mais de uma vez.
+    """
+    from datetime import date, timedelta
+    init_auth_db()
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    pago_efetivo = str(pago_em or agora)
+
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    c.execute('''
+        SELECT id, user_id, plano_codigo, plano_nome, validade_dias, plano_ativado, asaas_subscription_id
+        FROM pagamentos_asaas
+        WHERE asaas_payment_id = ?
+    ''', (str(asaas_payment_id),))
+    r = c.fetchone()
+    if not r:
+        conn.close()
+        return False, "Cobrança não encontrada no banco de dados.", {}
+
+    pid, uid, plano_codigo, plano_nome, validade_dias, ja_ativado, sub_id = r
+    if ja_ativado:
+        c.execute("SELECT plano, COALESCE(plano_expira_em, '') FROM usuarios WHERE id = ?", (uid,))
+        ru = c.fetchone() or (plano_nome, "")
+        conn.close()
+        return True, f"Plano '{ru[0]}' já está ativo até {ru[1]}.", {"plano": ru[0], "plano_expira_em": ru[1]}
+
+    # Calcula nova validade somando sobre a data futura atual (se ainda vigente) ou sobre hoje
+    c.execute("SELECT COALESCE(plano_expira_em, '') FROM usuarios WHERE id = ?", (uid,))
+    row_exp = c.fetchone()
+    base_dt = date.today()
+    if row_exp and row_exp[0]:
+        try:
+            dt_atual = datetime.strptime(row_exp[0][:10], "%Y-%m-%d").date()
+            if dt_atual > base_dt:
+                base_dt = dt_atual
+        except ValueError:
+            pass
+    nova_exp = (base_dt + timedelta(days=int(validade_dias or 30))).strftime("%Y-%m-%d")
+
+    mapa_rotulo = {
+        "mensal": "Mensal",
+        "anual": "Anual",
+        "vip": "VIP + Consultoria",
+    }
+    nome_plano_conta = mapa_rotulo.get(plano_codigo, plano_nome)
+
+    c.execute(
+        "UPDATE pagamentos_asaas SET status = ?, plano_ativado = 1, pago_em = ?, atualizado_em = ? WHERE id = ?",
+        (str(novo_status).upper(), pago_efetivo, agora, pid)
+    )
+    c.execute(
+        "UPDATE usuarios SET plano = ?, plano_expira_em = ? WHERE id = ?",
+        (nome_plano_conta, nova_exp, uid)
+    )
+    if sub_id:
+        c.execute("UPDATE usuarios SET asaas_subscription_id = ? WHERE id = ?", (str(sub_id), uid))
+    conn.commit()
+    conn.close()
+    return True, f"🎉 Pagamento confirmado! Plano '{nome_plano_conta}' liberado automaticamente até {nova_exp}.", {
+        "plano": nome_plano_conta,
+        "plano_expira_em": nova_exp,
+    }
+
+
+def sincronizar_pagamentos_usuario_asaas(user_id: int) -> tuple[bool, str, dict]:
+    """
+    Consulta automaticamente cobranças pendentes (e renovações de assinatura mensal) do usuário no Asaas.
+    Se alguma foi paga, ativa/estende o plano automaticamente no Neon/SQLite.
+    """
+    import asaas_gateway
+    if not asaas_gateway.asaas_configurado():
+        return False, "Gateway Asaas não configurado.", {}
+
+    pendentes = [
+        p for p in listar_pagamentos_usuario(user_id)
+        if p["status"] in ("PENDING", "AWAITING_RISK_ANALYSIS", "OVERDUE") and not p["plano_ativado"]
+    ]
+    ativados = []
+    for p in pendentes:
+        ok, info, _ = asaas_gateway.consultar_status_pagamento_asaas(p["asaas_payment_id"], timeout=6)
+        if not ok:
+            continue
+        if info.get("aprovado"):
+            ok_at, msg_at, det_at = ativar_plano_por_pagamento(
+                p["asaas_payment_id"],
+                novo_status=info["status"],
+                pago_em=info.get("pago_em", ""),
+            )
+            if ok_at:
+                ativados.append((msg_at, det_at))
+        elif info.get("status") and info["status"] != p["status"]:
+            atualizar_status_pagamento_asaas(p["asaas_payment_id"], info["status"])
+
+    # Verifica também renovações automáticas de assinatura mensal ativa no Asaas
+    st_usr = obter_status_assinatura_usuario(user_id)
+    sub_id = st_usr.get("asaas_subscription_id")
+    if sub_id:
+        ok_sub, lista_sub, _ = asaas_gateway.consultar_pagamentos_assinatura_asaas(sub_id, timeout=6)
+        if ok_sub:
+            ids_conhecidos = {p["asaas_payment_id"] for p in listar_pagamentos_usuario(user_id)}
+            for item in lista_sub:
+                pid_s = str(item.get("id") or "")
+                stt_s = str(item.get("status") or "").upper()
+                if pid_s and stt_s in asaas_gateway.STATUS_PAGO_ASAAS and pid_s not in ids_conhecidos:
+                    registrar_pagamento_asaas(
+                        user_id=user_id,
+                        usuario=st_usr["usuario"],
+                        plano_codigo="mensal",
+                        plano_nome="Plano App Mensal (Renovação)",
+                        valor=float(item.get("value") or 24.90),
+                        validade_dias=30,
+                        billing_type=str(item.get("billingType") or "SUBSCRIPTION"),
+                        asaas_customer_id=st_usr.get("asaas_customer_id", ""),
+                        asaas_payment_id=pid_s,
+                        asaas_subscription_id=sub_id,
+                        status="PENDING",
+                        invoice_url=str(item.get("invoiceUrl") or ""),
+                    )
+                    ok_at, msg_at, det_at = ativar_plano_por_pagamento(
+                        pid_s,
+                        novo_status=stt_s,
+                        pago_em=str(item.get("paymentDate") or item.get("confirmedDate") or ""),
+                    )
+                    if ok_at:
+                        ativados.append((msg_at, det_at))
+
+    if ativados:
+        return True, ativados[-1][0], ativados[-1][1]
+    return False, "Nenhum pagamento novo confirmado ainda.", {}
 
 
 def gerar_html_email_boas_vindas(

@@ -1027,6 +1027,8 @@ CONFIG_COMERCIAL_PADRAO = {
     "smtp_senha_app": "",
     "smtp_servidor": "smtp.gmail.com",
     "smtp_porta": "587",
+    "asaas_env": "sandbox",
+    "asaas_api_key": "",
 }
 
 
