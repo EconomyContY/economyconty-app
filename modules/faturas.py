@@ -6,12 +6,7 @@ import pandas as pd
 import plotly.express as px
 from datetime import datetime, date, timedelta
 import database
-import importlib
 import pdf_extractor
-try:
-    importlib.reload(pdf_extractor)
-except Exception:
-    pass
 from pdf_extractor import extrair_dados_santander, extrair_vencimento_santander
 from utils import render_footer_economyconty, obter_cor_banco
 
@@ -23,14 +18,14 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
     TODAS_SUBCATEGORIAS = database.TODAS_SUBCATEGORIAS
     inferir_subcategoria_icone = database.inferir_subcategoria_icone
 
-    st.markdown("""
-    <div style="margin-bottom: 1.5rem; padding-bottom: 0.8rem; border-bottom: 1px solid rgba(212, 175, 55, 0.2);">
-        <h1 style="margin: 0; font-size: 2rem; font-weight: 800; background: linear-gradient(90deg, #F9FAFB, #D4AF37); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            💳 Gestão de Faturas de Cartão
-        </h1>
-        <p style="margin: 4px 0 0 0; color: #9CA3AF; font-size: 0.9rem;">Leitura de faturas (Itaú, Santander, Nubank), cálculo do melhor dia de compra e projeção de parcelas</p>
-    </div>
-    """, unsafe_allow_html=True)
+    from ui_components import render_cabecalho_pagina
+    render_cabecalho_pagina(
+        icone="💳",
+        titulo="Gestão de Faturas de Cartão",
+        subtitulo="Leitura de faturas (Itaú, Santander, Nubank), cálculo do melhor dia de compra e projeção de parcelas",
+        tag="CARTÕES & PARCELAMENTOS",
+        cor_destaque="#38BDF8",
+    )
     
     # --- PAINEL ANALÍTICO: EVOLUÇÃO DAS FATURAS ---
     st.write("### 📊 Evolução Mensal dos Gastos com Cartão")

@@ -81,14 +81,14 @@ def render_patrimonio(user_id, nome_usuario="", manu_face_b64=""):
         ipca_dec = dados["ipca"] / 100.0
         dados["juro_real"] = round(((1.0 + selic_dec) / (1.0 + ipca_dec) - 1.0) * 100.0, 2)
         return dados
-    st.markdown("""
-    <div style="margin-bottom: 1.2rem; padding-bottom: 0.8rem; border-bottom: 1px solid rgba(194, 163, 92, 0.25);">
-        <h1 style="margin: 0; font-size: 2rem; font-weight: 800; background: linear-gradient(90deg, #FFFFFF, #FFDE7A); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            💼 Gestão de Patrimônio & Ativos
-        </h1>
-        <p style="margin: 4px 0 0 0; color: #E2EEF0; font-size: 0.95rem; font-weight: 500;">Controle consolidado dos ativos de valor, alocação estratégica e evolução temporal da riqueza</p>
-    </div>
-    """, unsafe_allow_html=True)
+    from ui_components import render_cabecalho_pagina
+    render_cabecalho_pagina(
+        icone="💼",
+        titulo="Gestão de Patrimônio & Ativos",
+        subtitulo="Controle consolidado dos ativos de valor, alocação estratégica e evolução temporal da riqueza",
+        tag="CONSTRUÇÃO PATRIMONIAL",
+        cor_destaque="#A78BFA",
+    )
     
     # Busca os dados atuais
     df_patrimonio = listar_patrimonio()

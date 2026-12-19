@@ -1,6 +1,7 @@
 import hashlib
 import os
-from datetime import datetime
+import secrets
+from datetime import datetime, timedelta
 from db_engine import (
     connect as db_connect,
     DBIntegrityError,
@@ -128,6 +129,18 @@ def init_auth_db(force: bool = False):
             atualizado_em TEXT NOT NULL
         )
     ''')
+
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS sessoes_ativas (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            token_hash TEXT UNIQUE NOT NULL,
+            user_id INTEGER NOT NULL,
+            criado_em TEXT NOT NULL,
+            ultimo_acesso TEXT NOT NULL,
+            expira_em TEXT NOT NULL,
+            revogado INTEGER NOT NULL DEFAULT 0
+        )
+    ''')
     
     # Criar usuário demo e conta administradora padrão caso não existam (essencial no 1º acesso no PostgreSQL/Neon)
     agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -196,16 +209,20 @@ def cadastrar_usuario(usuario, nome, email, senha, aceitou_termos=True):
     senha_hash, salt = _gerar_hash(senha)
     conn = db_connect(DB_NAME)
     c = conn.cursor()
-    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    agora_dt = datetime.now()
+    agora = agora_dt.strftime("%Y-%m-%d %H:%M:%S")
+    expira_trial = (agora_dt + timedelta(days=7)).strftime("%Y-%m-%d")
     
     try:
         c.execute('''
-            INSERT INTO usuarios (usuario, email, nome, senha_hash, salt, plano, criado_em, aceite_termos_em)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (usuario, email, nome, senha_hash, salt, "Gratuito", agora, agora))
+            INSERT INTO usuarios (
+                usuario, email, nome, senha_hash, salt, plano, criado_em,
+                aceite_termos_em, exige_termo_piloto, termo_piloto_assinado, plano_expira_em
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?)
+        ''', (usuario, email, nome, senha_hash, salt, "Trial 7 Dias", agora, agora, expira_trial))
         user_id = c.lastrowid
         conn.commit()
-        return True, "Cadastro realizado com sucesso! Faça login para continuar.", user_id
+        return True, f"🎉 Conta criada com sucesso! Você ganhou 7 dias grátis (até {expira_trial}). Faça login para começar!", user_id
     except DBIntegrityError as e:
         conn.rollback()
         erro_str = str(e).lower()
@@ -268,6 +285,7 @@ def alterar_senha(user_id, senha_atual, nova_senha):
         
     novo_hash, novo_salt = _gerar_hash(nova_senha)
     c.execute("UPDATE usuarios SET senha_hash = ?, salt = ? WHERE id = ?", (novo_hash, novo_salt, user_id))
+    c.execute("UPDATE sessoes_ativas SET revogado = 1 WHERE user_id = ?", (user_id,))
     conn.commit()
     conn.close()
     return True, "Senha alterada com sucesso!"
@@ -681,9 +699,170 @@ def admin_resetar_senha_usuario(user_id_alvo: int, nova_senha: str = "piloto2026
     conn = db_connect(DB_NAME)
     c = conn.cursor()
     c.execute("UPDATE usuarios SET senha_hash = ?, salt = ? WHERE id = ?", (novo_hash, novo_salt, int(user_id_alvo)))
+    c.execute("UPDATE sessoes_ativas SET revogado = 1 WHERE user_id = ?", (int(user_id_alvo),))
     conn.commit()
     conn.close()
     return True, f"✅ Senha redefinida para '{nova_senha}' com sucesso!"
+
+
+# ==============================================================================
+# SESSÃO PERSISTENTE SEGURA (PERMANECER LOGADO ATÉ CLICAR EM SAIR)
+# ==============================================================================
+
+def _hash_token_sessao(token: str) -> str:
+    return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
+
+
+def criar_sessao_persistente(user_id: int, dias_validade: int = 30) -> str:
+    """Gera token criptográfico de 256 bits e armazena apenas o hash SHA-256 no banco."""
+    init_auth_db()
+    token = secrets.token_urlsafe(32)
+    token_hash = _hash_token_sessao(token)
+    agora = datetime.now()
+    expira = agora + timedelta(days=int(dias_validade))
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    c.execute('''
+        INSERT INTO sessoes_ativas (token_hash, user_id, criado_em, ultimo_acesso, expira_em, revogado)
+        VALUES (?, ?, ?, ?, ?, 0)
+    ''', (
+        token_hash,
+        int(user_id),
+        agora.strftime("%Y-%m-%d %H:%M:%S"),
+        agora.strftime("%Y-%m-%d %H:%M:%S"),
+        expira.strftime("%Y-%m-%d %H:%M:%S"),
+    ))
+    conn.commit()
+    conn.close()
+    return token
+
+
+def validar_sessao_persistente(token: str, renovar_dias: int = 30):
+    """
+    Valida token do cookie no banco (Neon/SQLite).
+    Se válido e não revogado, renova a expiração automaticamente (sliding session)
+    e retorna (True, user_id, nome, plano).
+    """
+    if not token or len(str(token).strip()) < 20:
+        return False, None, None, None
+    init_auth_db()
+    token_hash = _hash_token_sessao(str(token).strip())
+    agora = datetime.now()
+    agora_str = agora.strftime("%Y-%m-%d %H:%M:%S")
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    c.execute('''
+        SELECT s.id, s.user_id, s.expira_em, s.revogado, u.nome, COALESCE(u.plano, 'Gratuito')
+        FROM sessoes_ativas s
+        JOIN usuarios u ON u.id = s.user_id
+        WHERE s.token_hash = ?
+    ''', (token_hash,))
+    row = c.fetchone()
+    if not row:
+        conn.close()
+        return False, None, None, None
+
+    sid, uid, expira_em, revogado, nome, plano = row
+    if revogado or not expira_em or str(expira_em) < agora_str:
+        conn.close()
+        return False, None, None, None
+
+    nova_exp = (agora + timedelta(days=int(renovar_dias))).strftime("%Y-%m-%d %H:%M:%S")
+    c.execute(
+        "UPDATE sessoes_ativas SET ultimo_acesso = ?, expira_em = ? WHERE id = ?",
+        (agora_str, nova_exp, sid)
+    )
+    conn.commit()
+    conn.close()
+    return True, uid, nome, plano
+
+
+def revogar_sessao_persistente(token: str):
+    """Revoga imediatamente o token no banco ao clicar em Sair."""
+    if not token:
+        return
+    init_auth_db()
+    token_hash = _hash_token_sessao(str(token).strip())
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    c.execute("UPDATE sessoes_ativas SET revogado = 1 WHERE token_hash = ?", (token_hash,))
+    conn.commit()
+    conn.close()
+
+
+def revogar_todas_sessoes_usuario(user_id: int):
+    init_auth_db()
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    c.execute("UPDATE sessoes_ativas SET revogado = 1 WHERE user_id = ?", (int(user_id),))
+    conn.commit()
+    conn.close()
+
+
+# ==============================================================================
+# CONTROLE DE ACESSO ADMIN & VALIDADE DO TRIAL / ASSINATURA COMERCIAL
+# ==============================================================================
+
+ADMIN_USERS_OFICIAIS = {"emanuela"}
+
+
+def eh_usuario_admin(user_id: int) -> bool:
+    """Retorna True exclusivamente para contas administrativas oficiais (ex.: emanuela)."""
+    if not user_id:
+        return False
+    init_auth_db()
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    c.execute("SELECT usuario FROM usuarios WHERE id = ?", (int(user_id),))
+    row = c.fetchone()
+    conn.close()
+    if not row or not row[0]:
+        return False
+    return str(row[0]).strip().lower() in ADMIN_USERS_OFICIAIS
+
+
+def usuario_tem_acesso_ativo(user_id: int) -> dict:
+    """
+    Avalia se o usuário pode usar livremente todas as abas do app ou se precisa assinar/renovar.
+    - Contas admin (`emanuela`), `demo` e `Teste Piloto` têm acesso liberado.
+    - Contas `Trial 7 Dias` ou planos pagos (`Mensal`, `Anual`, `VIP + Consultoria`) com validade vencida
+      retornam `liberado=False` para exibir o convite suave de assinatura via Asaas.
+    """
+    st_ass = obter_status_assinatura_usuario(user_id)
+    usr = str(st_ass.get("usuario") or "").strip().lower()
+    plano = str(st_ass.get("plano") or "Gratuito").strip()
+    dias_rest = st_ass.get("dias_restantes")
+    exp_str = st_ass.get("plano_expira_em") or ""
+
+    if usr in ADMIN_USERS_OFICIAIS or usr == "demo" or plano in ("Premium", "Teste Piloto"):
+        return {
+            "liberado": True,
+            "em_trial": False,
+            "motivo": "ativo",
+            "plano": plano,
+            "dias_restantes": dias_rest,
+            "plano_expira_em": exp_str,
+        }
+
+    em_trial = ("trial" in plano.lower())
+    if exp_str and dias_rest is not None and dias_rest < 0:
+        return {
+            "liberado": False,
+            "em_trial": em_trial,
+            "motivo": "trial_expirado" if em_trial else "plano_expirado",
+            "plano": plano,
+            "dias_restantes": dias_rest,
+            "plano_expira_em": exp_str,
+        }
+
+    return {
+        "liberado": True,
+        "em_trial": em_trial,
+        "motivo": "trial_ativo" if em_trial else "ativo",
+        "plano": plano,
+        "dias_restantes": dias_rest,
+        "plano_expira_em": exp_str,
+    }
 
 
 # ==============================================================================

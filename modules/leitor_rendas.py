@@ -11,14 +11,14 @@ def render_leitor_rendas(user_id, nome_usuario="", manu_face_b64=""):
     def inserir_lancamento(tipo, descricao, valor, data_vencimento, categoria="Geral", conta="Conta Principal", status="Realizado", protocolo=None, data_pagamento=None, tributavel=0, dedutivel=0, **kwargs):
         return database.inserir_lancamento(user_id, tipo, descricao, valor, data_vencimento, categoria=categoria, conta=conta, status=status, protocolo=protocolo, data_pagamento=data_pagamento, tributavel=tributavel, dedutivel=dedutivel, **kwargs)
 
-    st.markdown("""
-    <div style="margin-bottom: 1.5rem; padding-bottom: 0.8rem; border-bottom: 1px solid rgba(212, 175, 55, 0.2);">
-        <h1 style="margin: 0; font-size: 2rem; font-weight: 800; background: linear-gradient(90deg, #F9FAFB, #D4AF37); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            📄 Robô Leitor de Rendas & Extratos
-        </h1>
-        <p style="margin: 4px 0 0 0; color: #9CA3AF; font-size: 0.9rem;">Importação inteligente de contra-cheques, informes INSS e extratos bancários em PDF</p>
-    </div>
-    """, unsafe_allow_html=True)
+    from ui_components import render_cabecalho_pagina
+    render_cabecalho_pagina(
+        icone="📄",
+        titulo="Robô Leitor de Rendas & Extratos",
+        subtitulo="Importação inteligente de contra-cheques, informes INSS e extratos bancários em PDF",
+        tag="AUTOMAÇÃO DOCUMENTAL",
+        cor_destaque="#38BDF8",
+    )
     
     tipo_doc = st.radio("Selecione o tipo de documento:", ["Contra-Cheque (Caixa Seguradora)", "Extrato de Pagamento (INSS)", "Extrato Bancário (Itaú - Entradas)"])
     arquivo_pdf = st.file_uploader("Arraste seu documento aqui (PDF, Excel ou CSV)", type=["pdf", "xlsx", "xls", "xltx", "csv"], key="uploader_leitor_rendas")

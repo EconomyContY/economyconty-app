@@ -40,21 +40,15 @@ def render_painel_principal(user_id, nome_usuario="", manu_face_b64=""):
         st.session_state["nav_redirect_menu"] = "📊 Extrato e Alertas"
         st.rerun()
 
-    st.markdown(f"""
-    <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 1.2rem; padding-bottom: 0.8rem; border-bottom: 1px solid rgba(194, 163, 92, 0.25);">
-        <div>
-            <h1 style="margin: 0; font-size: 2.1rem; font-weight: 800; background: linear-gradient(90deg, #F9F8F4, #C2A35C); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-                Painel Executivo
-            </h1>
-            <p style="margin: 4px 0 0 0; color: #9CA3AF; font-size: 0.92rem;"><span class="notranslate" translate="no" style="font-weight: 700; color: #C2A35C;">EconomyContY</span> • Inteligência Financeira e Contábil</p>
-        </div>
-        <div style="text-align: right;">
-            <span class="notranslate" translate="no" style="background: rgba(14, 54, 70, 0.85); border: 1px solid rgba(194, 163, 92, 0.35); border-radius: 8px; padding: 6px 14px; font-size: 0.8rem; color: #F9F8F4; font-weight: 600;">
-                🏛️ EconomyContY • Emanuela Freires
-            </span>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    from ui_components import render_cabecalho_pagina
+    render_cabecalho_pagina(
+        icone="🪙",
+        titulo="Painel Executivo",
+        subtitulo='<span class="notranslate" translate="no" style="font-weight: 800; color: #FFD86B;">EconomyContY</span> • Inteligência Financeira, Contábil & Termômetro 50/30/20',
+        tag="VISÃO ESTRATÉGICA",
+        cor_destaque="#FFD86B",
+        badge_direita="🏛️ EconomyContY • Emanuela Freires",
+    )
 
     if manu_face_b64:
         st.html(f"""
@@ -333,77 +327,32 @@ def render_painel_principal(user_id, nome_usuario="", manu_face_b64=""):
                         st.rerun()
         
         st.markdown("---")
-        # --- REGRA 50/30/20 ---
-        st.write("### 🎯 Termômetro da Regra 50/30/20")
-        st.write("A regra sugere que você destine no máximo **50%** para Necessidades, **30%** para Desejos, e invista ou construa patrimônio com no mínimo **20%**.")
-        
-        if despesas > 0:
-            df_despesas = df_mes[(df_mes['tipo'] == 'Despesa') & (df_mes['categoria_503020'] != CATEGORIA_SEM_CLASSIFICACAO)]
-            
-            nec = df_despesas[df_despesas['categoria_503020'] == 'Necessidade (50%)']['valor'].sum()
-            desejo = df_despesas[df_despesas['categoria_503020'] == 'Desejo (30%)']['valor'].sum()
-            poup = df_despesas[df_despesas['categoria_503020'] == 'Investimento (20%)']['valor'].sum()
-            
-            pct_nec = (nec / despesas) * 100
-            pct_desejo = (desejo / despesas) * 100
-            pct_poup = (poup / despesas) * 100
-            
-            val_nec_fmt = f"R$ {nec:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-            val_des_fmt = f"R$ {desejo:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-            val_poup_fmt = f"R$ {poup:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-            
-            c1, c2, c3 = st.columns(3)
-            
-            # Necessidades
-            with c1:
-                st.markdown(f"""
-                <div class="thermo-card">
-                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                        <span style="font-weight:700; color:#F3E5AB; font-size:0.95rem;">Necessidades</span>
-                        <span style="background:rgba(212,175,55,0.15); color:#D4AF37; padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:600;">Meta: máx 50%</span>
-                    </div>
-                    <div style="font-size:1.8rem; font-weight:800; color:{'#EF4444' if pct_nec > 50 else '#10B981'}; margin-bottom:4px;">
-                        {pct_nec:.1f}%
-                    </div>
-                    <div style="color:#9CA3AF; font-size:0.85rem; margin-bottom:10px;">{val_nec_fmt}</div>
-                </div>
-                """, unsafe_allow_html=True)
-                st.progress(min(max(pct_nec / 100.0, 0.0), 1.0))
-            
-            # Desejos
-            with c2:
-                st.markdown(f"""
-                <div class="thermo-card">
-                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                        <span style="font-weight:700; color:#F3E5AB; font-size:0.95rem;">Desejos & Estilo</span>
-                        <span style="background:rgba(212,175,55,0.15); color:#D4AF37; padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:600;">Meta: máx 30%</span>
-                    </div>
-                    <div style="font-size:1.8rem; font-weight:800; color:{'#EF4444' if pct_desejo > 30 else '#10B981'}; margin-bottom:4px;">
-                        {pct_desejo:.1f}%
-                    </div>
-                    <div style="color:#9CA3AF; font-size:0.85rem; margin-bottom:10px;">{val_des_fmt}</div>
-                </div>
-                """, unsafe_allow_html=True)
-                st.progress(min(max(pct_desejo / 100.0, 0.0), 1.0))
-            
-            # Investimento (Despesas classificadas como investimento, ex: lote/casa)
-            with c3:
-                st.markdown(f"""
-                <div class="thermo-card">
-                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                        <span style="font-weight:700; color:#F3E5AB; font-size:0.95rem;">Construção de Patrimônio</span>
-                        <span style="background:rgba(16,185,129,0.15); color:#34D399; padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:600;">Meta: mín 20%</span>
-                    </div>
-                    <div style="font-size:1.8rem; font-weight:800; color:{'#EF4444' if pct_poup < 20 else '#10B981'}; margin-bottom:4px;">
-                        {pct_poup:.1f}%
-                    </div>
-                    <div style="color:#9CA3AF; font-size:0.85rem; margin-bottom:10px;">{val_poup_fmt}</div>
-                </div>
-                """, unsafe_allow_html=True)
-                st.progress(min(max(pct_poup / 100.0, 0.0), 1.0))
-            
-        else:
-            st.info("Cadastre alguma Despesa no período selecionado para ver o termômetro do 50/30/20!")
+        # --- REGRA 50/30/20 (TERMÔMETRO VISUAL ECONOMYCONTY + ALERTAS) ---
+        from ui_components import render_termometro_3_caixinhas, render_alertas_termometro_503020
+        df_despesas = df_mes[(df_mes['tipo'] == 'Despesa') & (df_mes['categoria_503020'] != CATEGORIA_SEM_CLASSIFICACAO)]
+        nec = float(df_despesas[df_despesas['categoria_503020'] == 'Necessidade (50%)']['valor'].sum()) if despesas > 0 else 0.0
+        desejo = float(df_despesas[df_despesas['categoria_503020'] == 'Desejo (30%)']['valor'].sum()) if despesas > 0 else 0.0
+        poup = float(df_despesas[df_despesas['categoria_503020'] == 'Investimento (20%)']['valor'].sum()) if despesas > 0 else 0.0
+        _rot_per_p = f"Acumulado de {ano_selecionado}" if mes_selecionado == "Acumulado do Ano" else f"Mês {int(mes_selecionado):02d}/{ano_selecionado}"
+        render_alertas_termometro_503020(
+            necessidades=nec,
+            desejos=desejo,
+            investimentos=poup,
+            total_despesas=float(despesas),
+            periodo_chave=f"painel_com_{ano_selecionado}_{mes_selecionado}",
+            som_ativo=bool(st.session_state.get("termo_home_som_ativo", True)),
+            permitir_baloes=False,
+            key_prefix="painel_com",
+        )
+        render_termometro_3_caixinhas(
+            necessidades=nec,
+            desejos=desejo,
+            investimentos=poup,
+            total_despesas=float(despesas),
+            periodo_rotulo=_rot_per_p,
+            renda_referencia=float(total_entradas),
+            mostrar_cabecalho_marca=False,
+        )
             
         st.markdown("---")
         # --- GRÁFICOS INTERATIVOS COM ATALHO PARA EXTRATO E ALERTAS ---

@@ -10,16 +10,23 @@ Camada unificada de banco de dados do EconomyContY (App Comercial).
 import os
 import re
 import sqlite3
+import threading
+import time
 from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
 import pandas as pd
 
 try:
     import psycopg2
     import psycopg2.errors
+    import psycopg2.pool
     _PG_DRIVER = "psycopg2"
 except ImportError:
     psycopg2 = None
     _PG_DRIVER = None
+
+_PG_POOLS = {}
+_PG_LAST_USED = {}
+_PG_POOL_LOCK = threading.Lock()
 
 if _PG_DRIVER is None:
     try:
@@ -56,6 +63,7 @@ _TABELAS_COM_ID = {
     "sonhos_metas",
     "anotacoes_vencimentos",
     "pagamentos_asaas",
+    "sessoes_ativas",
 }
 
 
@@ -271,10 +279,13 @@ class _PgCursorWrapper:
 
 
 class _PgConnectionWrapper:
-    """Wrapper de conexão PostgreSQL compatível com sqlite3.Connection."""
+    """Wrapper de conexão PostgreSQL compatível com sqlite3.Connection (com devolução ao Pool)."""
 
-    def __init__(self, raw_conn):
+    def __init__(self, raw_conn, pool=None):
         self._conn = raw_conn
+        self._pool = pool
+        self._closed = False
+        self._broken = False
         self.is_postgres = True
 
     def cursor(self):
@@ -287,29 +298,107 @@ class _PgConnectionWrapper:
         try:
             self._conn.rollback()
         except Exception:
-            pass
+            self._broken = True
 
     def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        if self._pool is not None:
+            try:
+                quebrada = self._broken or bool(getattr(self._conn, "closed", 0))
+                if not quebrada:
+                    try:
+                        # Garante estado limpo antes de devolver ao pool
+                        if getattr(self._conn, "status", 0) != 1:  # STATUS_READY == 1
+                            self._conn.rollback()
+                    except Exception:
+                        quebrada = True
+                if not quebrada:
+                    _PG_LAST_USED[id(self._conn)] = time.monotonic()
+                else:
+                    _PG_LAST_USED.pop(id(self._conn), None)
+                self._pool.putconn(self._conn, close=quebrada)
+                return
+            except Exception:
+                pass
         try:
             self._conn.close()
         except Exception:
             pass
 
 
+def _obter_pool_pg(pg_url: str):
+    """Retorna (ou cria) um ThreadedConnectionPool reutilizável para evitar handshake SSL a cada query."""
+    with _PG_POOL_LOCK:
+        pool = _PG_POOLS.get(pg_url)
+        if pool is None or getattr(pool, "closed", False):
+            pool = psycopg2.pool.ThreadedConnectionPool(
+                minconn=1,
+                maxconn=8,
+                dsn=pg_url,
+                connect_timeout=15,
+            )
+            _PG_POOLS[pg_url] = pool
+        return pool
+
+
+def _descartar_pool_pg(pg_url: str):
+    with _PG_POOL_LOCK:
+        pool = _PG_POOLS.pop(pg_url, None)
+        if pool is not None:
+            try:
+                pool.closeall()
+            except Exception:
+                pass
+
+
+def _conexao_pg_saudavel(raw_conn) -> bool:
+    """Valida se a conexão do pool está viva; só faz ping SQL se ficou ociosa > 45s."""
+    try:
+        if getattr(raw_conn, "closed", 0):
+            return False
+        ultimo_uso = _PG_LAST_USED.get(id(raw_conn), 0.0)
+        if ultimo_uso and (time.monotonic() - ultimo_uso) < 45.0:
+            return True
+        cur = raw_conn.cursor()
+        cur.execute("SELECT 1")
+        cur.close()
+        raw_conn.rollback()
+        _PG_LAST_USED[id(raw_conn)] = time.monotonic()
+        return True
+    except Exception:
+        _PG_LAST_USED.pop(id(raw_conn), None)
+        return False
+
+
 def connect(sqlite_path: str):
     """
-    Abre uma conexão compatível:
-    - PostgreSQL na nuvem se `DATABASE_URL` estiver configurada;
+    Abre uma conexão compatível de alta performance:
+    - PostgreSQL na nuvem via Connection Pool (reutiliza TLS/SSL do Neon);
     - SQLite local (`sqlite_path`) caso contrário.
     """
     pg_url = get_database_url()
     if pg_url:
         if _PG_DRIVER == "psycopg2" and psycopg2 is not None:
-            raw = psycopg2.connect(pg_url, connect_timeout=15)
-            return _PgConnectionWrapper(raw)
+            pool = _obter_pool_pg(pg_url)
+            try:
+                raw = pool.getconn()
+                if not _conexao_pg_saudavel(raw):
+                    try:
+                        pool.putconn(raw, close=True)
+                    except Exception:
+                        pass
+                    raw = pool.getconn()
+                return _PgConnectionWrapper(raw, pool=pool)
+            except Exception:
+                # Fallback resiliente: recria pool ou abre conexão direta se o Neon acabou de acordar
+                _descartar_pool_pg(pg_url)
+                raw = psycopg2.connect(pg_url, connect_timeout=15)
+                return _PgConnectionWrapper(raw, pool=None)
         if _PG_DRIVER == "psycopg3" and _psycopg3 is not None:
             raw = _psycopg3.connect(pg_url, connect_timeout=15)
-            return _PgConnectionWrapper(raw)
+            return _PgConnectionWrapper(raw, pool=None)
         raise RuntimeError(
             "DATABASE_URL está configurada para PostgreSQL, mas nenhum driver PostgreSQL "
             "('psycopg2-binary' ou 'psycopg') está instalado. Adicione 'psycopg2-binary' ao requirements.txt."

@@ -55,8 +55,14 @@ def render_sonhos(user_id, nome_usuario="", manu_face_b64=""):
         </div>
     """, unsafe_allow_html=True)
 
-    st.markdown("<h2>🎯 Sonhos & Caixinhas (Planejamento Futuro)</h2>", unsafe_allow_html=True)
-    st.caption("Crie metas como **Comprar uma TV Nova, Trocar de Carro ou Comprar uma Casa**, vincule cada sonho a uma **Caixinha em Meu Patrimônio** e receba alertas imediatos de quanto **% falta** a cada aplicação.")
+    from ui_components import render_cabecalho_pagina
+    render_cabecalho_pagina(
+        icone="🎯",
+        titulo="Sonhos & Caixinhas (Planejamento Futuro)",
+        subtitulo="Crie metas como <b>Comprar uma TV Nova, Trocar de Carro ou Comprar uma Casa</b>, vincule cada sonho a uma Caixinha no Patrimônio e veja quanto falta a cada aporte",
+        tag="METAS & REALIZAÇÕES",
+        cor_destaque="#FFD86B",
+    )
 
     df_sonhos = listar_sonhos()
     df_pat_sonhos = listar_patrimonio()

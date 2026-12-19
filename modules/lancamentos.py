@@ -8,7 +8,7 @@ from ai_scanner import extrair_dados_recibo_ia
 from utils import render_footer_economyconty
 import io
 
-def render_lancamentos(user_id, nome_usuario="", manu_face_b64=""):
+def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None):
     def listar_lancamentos():
         return database.listar_lancamentos(user_id)
     def inserir_lancamento(tipo, descricao, valor, data_vencimento, categoria="Geral", conta="Conta Principal", status="Realizado", protocolo=None, data_pagamento=None, tributavel=0, dedutivel=0, subcategoria=None, **kwargs):
@@ -20,46 +20,65 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64=""):
     MAPA_SUBCATEGORIA_503020 = database.MAPA_SUBCATEGORIA_503020
     inferir_subcategoria_icone = database.inferir_subcategoria_icone
 
-    st.markdown('''
-    <div style="margin-bottom: 0.9rem; padding-bottom: 0.8rem; border-bottom: 1px solid rgba(212, 175, 55, 0.2);">
-        <h1 style="margin: 0; font-size: 2rem; font-weight: 800; background: linear-gradient(90deg, #F9FAFB, #D4AF37); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            ✍️ Lançamentos Financeiros & As 3 Caixinhas (50/30/20)
-        </h1>
-        <p style="margin: 4px 0 0 0; color: #E2EEF0; font-size: 0.95rem; font-weight: 500;">Clique em um ícone das 3 Caixinhas para lançar em segundos, leia cupons com IA ou importe seu extrato</p>
-    </div>
-    ''', unsafe_allow_html=True)
+    from ui_components import render_cabecalho_pagina
+    if aba_foco == "scanner":
+        render_cabecalho_pagina(
+            icone="📸",
+            titulo="Scanner de Cupom Fiscal com IA",
+            subtitulo="Fotografe ou envie um recibo para a <b>Manu</b> ler automaticamente o valor, data, estabelecimento e categoria 50/30/20",
+            tag="INTELIGÊNCIA ARTIFICIAL • MANU",
+            cor_destaque="#FFD86B",
+        )
+        if st.button("⬅️ Ir para as 3 Caixinhas (Lançamento Manual)", key="btn_atalho_voltar_cx_ia"):
+            st.session_state["nav_menu_comercial"] = "✍️ Lançamentos"
+            st.session_state["cx_modo_formulario"] = False
+            st.rerun()
+    elif aba_foco == "csv":
+        render_cabecalho_pagina(
+            icone="📂",
+            titulo="Importar Extrato Bancário (CSV / Excel)",
+            subtitulo="Carregue extratos em CSV ou Excel (Entradas, Saídas ou Misto) com classificação automática e proteção contra duplicados",
+            tag="IMPORTAÇÃO EM LOTE",
+            cor_destaque="#38BDF8",
+        )
+        if st.button("⬅️ Ir para as 3 Caixinhas (Lançamento Manual)", key="btn_atalho_voltar_cx_csv"):
+            st.session_state["nav_menu_comercial"] = "✍️ Lançamentos"
+            st.session_state["cx_modo_formulario"] = False
+            st.rerun()
+    else:
+        render_cabecalho_pagina(
+            icone="✍️",
+            titulo="Lançamentos Financeiros & As 3 Caixinhas (50/30/20)",
+            subtitulo="Toque em um ícone das 3 Caixinhas para lançar em segundos, leia cupons com IA ou importe seu extrato",
+            tag="MÉTODO 50 • 30 • 20",
+            cor_destaque="#10B981",
+        )
 
-    with st.expander("📖 Como utilizar o App? (Resumo rápido de cada aba — clique para abrir)", expanded=False):
-        st.markdown("""
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; font-size: 0.82rem; color: #E2EEF0;">
-            <div style="background:rgba(16,185,129,0.12); border-left:4px solid #10B981; padding:10px 12px; border-radius:8px;">
-                <b style="color:#FFFFFF;">1️⃣ ✍️ 3 Caixinhas (Esta Aba):</b> Clique em <b>DESPESAS</b> ou <b>RENDA</b>, escolha o <b>ícone circular colorido</b> dentro da Caixinha (50%, 30% ou 20%), digite o valor e salve!
+        with st.expander("📖 Como utilizar o App? (Resumo rápido de cada aba — clique para abrir)", expanded=False):
+            st.markdown("""
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; font-size: 0.82rem; color: #E2EEF0;">
+                <div style="background:rgba(16,185,129,0.12); border-left:4px solid #10B981; padding:10px 12px; border-radius:8px;">
+                    <b style="color:#FFFFFF;">1️⃣ ✍️ 3 Caixinhas (Esta Aba):</b> Clique em <b>DESPESAS</b> ou <b>RENDA</b>, escolha o <b>ícone circular colorido</b> dentro da Caixinha (50%, 30% ou 20%), digite o valor e salve!
+                </div>
+                <div style="background:rgba(212,175,55,0.12); border-left:4px solid #D4AF37; padding:10px 12px; border-radius:8px;">
+                    <b style="color:#FFFFFF;">2️⃣ 🪙 Painel & Gráficos:</b> Veja seu saldo, defina o <b>🏦 Saldo Inicial</b> do ano, acompanhe o Termômetro 50/30/20 e clique nas barras dos gráficos para editar itens.
+                </div>
+                <div style="background:rgba(56,189,248,0.12); border-left:4px solid #38BDF8; padding:10px 12px; border-radius:8px;">
+                    <b style="color:#FFFFFF;">3️⃣ 💰 Contas & Extrato:</b> Filtre seus lançamentos por período ou banco e dê 2 cliques na tabela editável para mudar categorias ou dar baixa.
+                </div>
+                <div style="background:rgba(245,158,11,0.12); border-left:4px solid #F59E0B; padding:10px 12px; border-radius:8px;">
+                    <b style="color:#FFFFFF;">4️⃣ 📝 Lembretes & Anotações:</b> Anote contas e o <b>Dia de Vencimento (1 a 31)</b> + use o Caderno Livre para nunca esquecer nenhum pagamento (não altera o saldo).
+                </div>
+                <div style="background:rgba(236,72,153,0.12); border-left:4px solid #EC4899; padding:10px 12px; border-radius:8px;">
+                    <b style="color:#FFFFFF;">5️⃣ 🔄 Faturas de Cartão:</b> Importe faturas em Excel (Itaú/Nubank) ou PDF (Santander) e descubra o melhor dia de compra do seu cartão.
+                </div>
+                <div style="background:rgba(139,92,246,0.12); border-left:4px solid #8B5CF6; padding:10px 12px; border-radius:8px;">
+                    <b style="color:#FFFFFF;">6️⃣ 📊 Patrimônio & 🎯 Sonhos:</b> Registre seus investimentos/saldos bancários e crie Caixinhas de Sonhos para acompanhar quantos % faltam para sua meta!
+                </div>
             </div>
-            <div style="background:rgba(212,175,55,0.12); border-left:4px solid #D4AF37; padding:10px 12px; border-radius:8px;">
-                <b style="color:#FFFFFF;">2️⃣ 🪙 Painel & Gráficos:</b> Veja seu saldo, defina o <b>🏦 Saldo Inicial</b> do ano, acompanhe o Termômetro 50/30/20 e clique nas barras dos gráficos para editar itens.
-            </div>
-            <div style="background:rgba(56,189,248,0.12); border-left:4px solid #38BDF8; padding:10px 12px; border-radius:8px;">
-                <b style="color:#FFFFFF;">3️⃣ 💰 Contas & Extrato:</b> Filtre seus lançamentos por período ou banco e dê 2 cliques na tabela editável para mudar categorias ou dar baixa.
-            </div>
-            <div style="background:rgba(245,158,11,0.12); border-left:4px solid #F59E0B; padding:10px 12px; border-radius:8px;">
-                <b style="color:#FFFFFF;">4️⃣ 📝 Lembretes & Anotações:</b> Anote contas e o <b>Dia de Vencimento (1 a 31)</b> + use o Caderno Livre para nunca esquecer nenhum pagamento (não altera o saldo).
-            </div>
-            <div style="background:rgba(236,72,153,0.12); border-left:4px solid #EC4899; padding:10px 12px; border-radius:8px;">
-                <b style="color:#FFFFFF;">5️⃣ 🔄 Faturas de Cartão:</b> Importe faturas em Excel (Itaú/Nubank) ou PDF (Santander) e descubra o melhor dia de compra do seu cartão.
-            </div>
-            <div style="background:rgba(139,92,246,0.12); border-left:4px solid #8B5CF6; padding:10px 12px; border-radius:8px;">
-                <b style="color:#FFFFFF;">6️⃣ 📊 Patrimônio & 🎯 Sonhos:</b> Registre seus investimentos/saldos bancários e crie Caixinhas de Sonhos para acompanhar quantos % faltam para sua meta!
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+            """, unsafe_allow_html=True)
 
-    tab_manual, tab_ia, tab_csv = st.tabs([
-        "📦 As 3 Caixinhas (50/30/20) & Categorias",
-        "📸 Scanner de Cupom com IA",
-        "📂 Importar via CSV / Extrato"
-    ])
-
-    with tab_ia:
+    def _render_tab_ia():
         manu_scanner_face = f'<img src="data:image/png;base64,{manu_face_b64}" style="width: 50px; height: 50px; border-radius: 50%; border: 2px solid #C2A35C; object-fit: cover; box-shadow: 0 0 8px rgba(194,163,92,0.35);" />' if manu_face_b64 else ''
         st.markdown(f'''
             <div style='background: linear-gradient(135deg, rgba(25, 48, 53, 0.85) 0%, rgba(14, 54, 70, 0.9) 100%); border: 1px solid rgba(194, 163, 92, 0.3); border-left: 4px solid #C2A35C; padding: 12px 18px; border-radius: 12px; margin-bottom: 20px; display: flex; align-items: center; gap: 14px;'>
@@ -191,10 +210,11 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64=""):
                 else:
                     st.info("👆 Tire uma foto do seu cupom fiscal ou selecione da galeria e clique em **ANALISAR COM IA AGORA** para preencher automaticamente.")
 
-    with tab_manual:
+    def _render_tab_manual():
         import os
         import base64
 
+        @st.cache_data(show_spinner=False)
         def _carregar_b64_asset(nome_arq):
             for pasta_cand in ["assets", os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets")]:
                 caminho = os.path.join(pasta_cand, nome_arq)
@@ -491,6 +511,88 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64=""):
                             st.rerun()
 
             if st.session_state["cx_aba_natureza"] == "DESPESAS":
+                # --- CALCULADORA AUTOMÁTICA DE TETO EM R$ DAS 3 CAIXINHAS (50/30/20) ---
+                _renda_est = 0.0
+                if hasattr(database, "obter_renda_mensal_usuario"):
+                    _renda_est = database.obter_renda_mensal_usuario(user_id)
+
+                _hoje_cx = datetime.now()
+                if hasattr(database, "obter_gastos_caixinhas_mes"):
+                    _gastos_cx = database.obter_gastos_caixinhas_mes(user_id, _hoje_cx.year, _hoje_cx.month)
+                    _gasto_50 = _gastos_cx["Necessidade (50%)"]
+                    _gasto_30 = _gastos_cx["Desejo (30%)"]
+                    _gasto_20 = _gastos_cx["Investimento (20%)"]
+                else:
+                    _df_mes_cx = database.carregar_lancamentos(user_id, ano=_hoje_cx.year, mes=_hoje_cx.month, tipo="Despesa")
+                    _gasto_50 = float(_df_mes_cx[_df_mes_cx["categoria"] == "Necessidade (50%)"]["valor"].sum()) if not _df_mes_cx.empty else 0.0
+                    _gasto_30 = float(_df_mes_cx[_df_mes_cx["categoria"] == "Desejo (30%)"]["valor"].sum()) if not _df_mes_cx.empty else 0.0
+                    _gasto_20 = float(_df_mes_cx[_df_mes_cx["categoria"] == "Investimento (20%)"]["valor"].sum()) if not _df_mes_cx.empty else 0.0
+
+                def _fmt_brl_cx(v):
+                    return f"R$ {float(v):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+                if _renda_est > 0:
+                    _teto_50 = _renda_est * 0.50
+                    _teto_30 = _renda_est * 0.30
+                    _teto_20 = _renda_est * 0.20
+
+                    def _card_teto_cx(titulo_t, cor_t, gasto_t, teto_t, eh_meta_futuro=False):
+                        pct_t = min((gasto_t / max(teto_t, 0.01)) * 100.0, 100.0)
+                        saldo_t = teto_t - gasto_t
+                        if eh_meta_futuro:
+                            lbl_st = "🏆 Meta do mês batida!" if saldo_t <= 0 else f"🎯 Falta aplicar: {_fmt_brl_cx(saldo_t)}"
+                            cor_st = "#34D399" if saldo_t <= 0 else "#38BDF8"
+                        else:
+                            lbl_st = f"✅ Disponível: {_fmt_brl_cx(saldo_t)}" if saldo_t >= 0 else f"⚠️ Passou {_fmt_brl_cx(abs(saldo_t))}"
+                            cor_st = "#34D399" if saldo_t >= 0 else "#F87171"
+                        return (
+                            f'<div style="background: rgba(10, 34, 44, 0.72); border: 1px solid rgba(255,255,255,0.12); '
+                            f'border-left: 4px solid {cor_t}; border-radius: 12px; padding: 10px 12px;">'
+                            f'<div style="display:flex; justify-content:space-between; align-items:center; font-size:0.78rem;">'
+                            f'<b style="color:#FFFFFF;">{titulo_t}</b>'
+                            f'<span style="color:#FFDE7A; font-weight:800;">Teto: {_fmt_brl_cx(teto_t)}</span>'
+                            f'</div>'
+                            f'<div style="background: rgba(255,255,255,0.10); border-radius:999px; height:7px; margin:7px 0 6px 0; overflow:hidden;">'
+                            f'<div style="width:{pct_t:.1f}%; height:100%; background:{cor_t}; border-radius:999px;"></div>'
+                            f'</div>'
+                            f'<div style="display:flex; justify-content:space-between; font-size:0.74rem; color:#CBD5E1;">'
+                            f'<span>Mês atual: <b>{_fmt_brl_cx(gasto_t)}</b></span>'
+                            f'<span style="color:{cor_st}; font-weight:700;">{lbl_st}</span>'
+                            f'</div></div>'
+                        )
+
+                    st.html(
+                        '<div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 8px;">'
+                        + _card_teto_cx("📦 Essencial (50%)", "#10B981", _gasto_50, _teto_50, False)
+                        + _card_teto_cx("🎉 Estilo de Vida (30%)", "#F97316", _gasto_30, _teto_30, False)
+                        + _card_teto_cx("🚀 O Futuro (20%)", "#06B6D4", _gasto_20, _teto_20, True)
+                        + '</div>'
+                    )
+
+                _lbl_exp_renda = (
+                    f"🎯 Minha Renda Mensal: {_fmt_brl_cx(_renda_est)} (Clique para alterar os tetos das 3 Caixinhas)"
+                    if _renda_est > 0
+                    else "🎯 Definir Minha Renda Mensal (Calcular automaticamente o teto em R$ de cada Caixinha 50/30/20)"
+                )
+                with st.expander(_lbl_exp_renda, expanded=False):
+                    c_rm1, c_rm2 = st.columns([2.0, 1.0], vertical_alignment="bottom")
+                    with c_rm1:
+                        _nova_renda_cx = st.number_input(
+                            "Informe sua Renda Mensal Líquida Estimada (R$):",
+                            min_value=0.0,
+                            value=float(_renda_est),
+                            step=200.0,
+                            format="%.2f",
+                            key="in_renda_mensal_3cx",
+                            help="Usado apenas para calcular automaticamente quanto você pode gastar em cada Caixinha (50% • 30% • 20%) no mês atual."
+                        )
+                    with c_rm2:
+                        if st.button("💾 Calcular 3 Caixinhas", key="btn_salvar_renda_3cx", type="primary", use_container_width=True):
+                            if hasattr(database, "salvar_renda_mensal_usuario"):
+                                database.salvar_renda_mensal_usuario(user_id, _nova_renda_cx)
+                                st.success("✅ Tetos das 3 Caixinhas atualizados!")
+                                st.rerun()
+
                 st.caption("👇 **Toque em qualquer ícone dentro das 3 Caixinhas (50% • 30% • 20%)** para abrir imediatamente a tela de lançamento:")
                 col_cx1, col_cx2, col_cx3 = st.columns(3)
 
@@ -554,7 +656,7 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64=""):
                 """, unsafe_allow_html=True)
                 _renderizar_grade_icones_caixinha(RENDA_ITENS, "Renda (Não se aplica)", cols_por_linha=4)
 
-    with tab_csv:
+    def _render_tab_csv():
         st.write("#### 📂 Importação em Lote via CSV / Extrato Bancário (Entradas e Saídas)")
         st.caption("Carregue seu extrato do Itaú (Entradas, Saídas ou Misto) ou planilha CSV/Excel. O sistema detecta automaticamente se cada linha é **Receita (Entrada)** ou **Despesa (Saída)** e permite revisar o **Tipo** e o **Ícone** antes de salvar!")
         
@@ -878,4 +980,21 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64=""):
                         st.rerun()
             else:
                 st.warning("Nenhum lançamento válido encontrado nos dados enviados.")
+
+    if aba_foco == "scanner":
+        _render_tab_ia()
+    elif aba_foco == "csv":
+        _render_tab_csv()
+    else:
+        tab_manual, tab_ia, tab_csv = st.tabs([
+            "📦 As 3 Caixinhas (50/30/20) & Categorias",
+            "📸 Scanner de Cupom com IA",
+            "📂 Importar via CSV / Extrato"
+        ])
+        with tab_manual:
+            _render_tab_manual()
+        with tab_ia:
+            _render_tab_ia()
+        with tab_csv:
+            _render_tab_csv()
 

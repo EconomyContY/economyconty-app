@@ -1,4 +1,5 @@
 import os
+import time
 import pandas as pd
 import numpy as np
 from datetime import datetime, date
@@ -15,6 +16,7 @@ from db_engine import (
 DB_NAME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "financas_comercial.db")
 _MAIN_DB_READY_KEY = None
 _ANOT_DB_READY_KEY = None
+_CFG_COMERCIAL_CACHE = {"key": None, "ts": 0.0, "data": None}
 
 SUBCATEGORIA_SEM_CLASSIFICACAO = "💳 Pagamento de Fatura (Sem Classificação)"
 CATEGORIA_SEM_CLASSIFICACAO = "Sem Classificação (Fatura Cartão)"
@@ -83,6 +85,7 @@ def eh_pagamento_fatura_cartao(descricao) -> bool:
     padroes = [
         "FATURA PAGA",
         "PAGAMENTO DE FATURA",
+        "PAGAMENTO FATURA",
         "PGTO FATURA",
         "PAG FATURA",
         "DEBITO AUT FATURA",
@@ -329,7 +332,7 @@ def excluir_lancamentos_multiplos(user_id, lista_ids):
     conn.close()
     return linhas
 
-def atualizar_categoria_lancamento(user_id, id_lancamento, nova_categoria, nova_subcategoria=None, novo_tipo=None):
+def atualizar_categoria_lancamento(user_id, id_lancamento, nova_categoria, nova_subcategoria=None, novo_tipo=None, nova_data_pagamento=None):
     conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     if novo_tipo and nova_subcategoria:
@@ -338,15 +341,38 @@ def atualizar_categoria_lancamento(user_id, id_lancamento, nova_categoria, nova_
         cursor.execute("UPDATE lancamentos SET categoria = ?, subcategoria = ? WHERE id = ? AND user_id = ?", (nova_categoria, nova_subcategoria, id_lancamento, user_id))
     else:
         cursor.execute("UPDATE lancamentos SET categoria = ? WHERE id = ? AND user_id = ?", (nova_categoria, id_lancamento, user_id))
+    if nova_data_pagamento is not None:
+        dt_str = nova_data_pagamento.strftime("%Y-%m-%d") if hasattr(nova_data_pagamento, "strftime") else str(nova_data_pagamento)
+        cursor.execute("UPDATE lancamentos SET data_pagamento = ? WHERE id = ? AND user_id = ?", (dt_str, id_lancamento, user_id))
+    conn.commit()
+    conn.close()
+
+def atualizar_data_pagamento_lancamento(user_id, id_lancamento, nova_data_pagamento):
+    dt_str = nova_data_pagamento.strftime("%Y-%m-%d") if hasattr(nova_data_pagamento, "strftime") else str(nova_data_pagamento)
+    conn = db_connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("UPDATE lancamentos SET data_pagamento = ? WHERE id = ? AND user_id = ?", (dt_str, int(id_lancamento), int(user_id)))
     conn.commit()
     conn.close()
 
 def atualizar_categorias_lote(user_id, lista_alteracoes):
-    """lista_alteracoes: lista de tuplas (novo_tipo, nova_categoria, nova_subcategoria, novo_status, id_lancamento) ou 3/2 elementos"""
+    """lista_alteracoes: tuplas de 6 (tipo, cat, sub, status, data_pagamento, id), 5, 3 ou 2 elementos."""
     conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     for item in lista_alteracoes:
-        if len(item) == 5:
+        if len(item) == 6:
+            novo_tp, nova_cat, nova_sub, novo_st, nova_dt_pgto, id_lanc = item
+            if nova_dt_pgto:
+                cursor.execute(
+                    "UPDATE lancamentos SET tipo = ?, categoria = ?, subcategoria = ?, status = ?, data_pagamento = ? WHERE id = ? AND user_id = ?",
+                    (novo_tp, nova_cat, nova_sub, novo_st, str(nova_dt_pgto), id_lanc, user_id)
+                )
+            else:
+                cursor.execute(
+                    "UPDATE lancamentos SET tipo = ?, categoria = ?, subcategoria = ?, status = ? WHERE id = ? AND user_id = ?",
+                    (novo_tp, nova_cat, nova_sub, novo_st, id_lanc, user_id)
+                )
+        elif len(item) == 5:
             novo_tp, nova_cat, nova_sub, novo_st, id_lanc = item
             cursor.execute("UPDATE lancamentos SET tipo = ?, categoria = ?, subcategoria = ?, status = ? WHERE id = ? AND user_id = ?", (novo_tp, nova_cat, nova_sub, novo_st, id_lanc, user_id))
         elif len(item) == 3:
@@ -1005,6 +1031,13 @@ def init_anotacoes_db(force: bool = False):
             valor TEXT DEFAULT ''
         )
     ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS preferencias_usuario (
+            user_id INTEGER PRIMARY KEY,
+            renda_mensal REAL NOT NULL DEFAULT 0.0,
+            atualizado_em TEXT DEFAULT ''
+        )
+    ''')
     conn.commit()
     conn.close()
     _ANOT_DB_READY_KEY = target_key
@@ -1032,8 +1065,18 @@ CONFIG_COMERCIAL_PADRAO = {
 }
 
 
-def obter_config_comercial() -> dict:
+def obter_config_comercial(force_refresh: bool = False) -> dict:
     init_anotacoes_db()
+    target_key = get_db_target_key(DB_NAME)
+    agora_m = time.monotonic()
+    if (
+        not force_refresh
+        and _CFG_COMERCIAL_CACHE["data"] is not None
+        and _CFG_COMERCIAL_CACHE["key"] == target_key
+        and (agora_m - _CFG_COMERCIAL_CACHE["ts"]) < 60.0
+    ):
+        return dict(_CFG_COMERCIAL_CACHE["data"])
+
     conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute("SELECT chave, valor FROM config_comercial")
@@ -1043,6 +1086,9 @@ def obter_config_comercial() -> dict:
     for k, v in salvos.items():
         if v is not None and str(v).strip() != "":
             cfg[k] = str(v).strip()
+    _CFG_COMERCIAL_CACHE["key"] = target_key
+    _CFG_COMERCIAL_CACHE["ts"] = agora_m
+    _CFG_COMERCIAL_CACHE["data"] = dict(cfg)
     return cfg
 
 
@@ -1057,6 +1103,8 @@ def salvar_config_comercial(novos_dados: dict):
         )
     conn.commit()
     conn.close()
+    _CFG_COMERCIAL_CACHE["data"] = None
+    _CFG_COMERCIAL_CACHE["ts"] = 0.0
 
 
 def listar_anotacoes_vencimentos(user_id=1):
@@ -1142,9 +1190,152 @@ def salvar_bloco_notas_livre(user_id, conteudo):
     conn.close()
 
 
-init_db()
-init_anotacoes_db()
-try:
-    sincronizar_subcategorias_existentes()
-except Exception:
-    pass
+def obter_renda_mensal_usuario(user_id: int) -> float:
+    """Retorna a renda mensal estimada salva pelo usuário para a calculadora das 3 Caixinhas (50/30/20)."""
+    init_anotacoes_db()
+    conn = db_connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT renda_mensal FROM preferencias_usuario WHERE user_id = ?", (int(user_id),))
+    row = cursor.fetchone()
+    conn.close()
+    return float(row[0]) if row and row[0] is not None else 0.0
+
+
+def salvar_renda_mensal_usuario(user_id: int, renda_mensal: float):
+    init_anotacoes_db()
+    conn = db_connect(DB_NAME)
+    cursor = conn.cursor()
+    agora_str = datetime.now().strftime("%d/%m/%Y %H:%M")
+    cursor.execute('''
+        INSERT INTO preferencias_usuario (user_id, renda_mensal, atualizado_em)
+        VALUES (?, ?, ?)
+        ON CONFLICT(user_id) DO UPDATE SET renda_mensal = excluded.renda_mensal, atualizado_em = excluded.atualizado_em
+    ''', (int(user_id), max(float(renda_mensal or 0.0), 0.0), agora_str))
+    conn.commit()
+    conn.close()
+
+
+def obter_saldo_rapido_sidebar(user_id: int, ano: int = 2026) -> float:
+    """Calcula Saldo Inicial + Entradas - Saídas do ano em 1 única consulta agregada ultrarrápida."""
+    init_db()
+    ano_str = str(ano)
+    conn = db_connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT COALESCE(valor, 0.0) FROM saldo_inicial WHERE user_id = ? AND banco = ? AND ano = ?",
+        (int(user_id), "Itaú", int(ano)),
+    )
+    row_si = cursor.fetchone()
+    saldo_inicial = float(row_si[0]) if row_si and row_si[0] is not None else 0.0
+
+    cursor.execute('''
+        SELECT
+            COALESCE(SUM(CASE
+                WHEN tipo IN ('Receita', 'Outras Receitas', 'Resgate de Investimento')
+                     AND LOWER(COALESCE(conta, '')) NOT LIKE '%cartão%'
+                     AND LOWER(COALESCE(conta, '')) NOT LIKE '%cartao%'
+                THEN valor ELSE 0 END), 0.0),
+            COALESCE(SUM(CASE
+                WHEN tipo = 'Receita'
+                     AND (LOWER(COALESCE(conta, '')) LIKE '%cartão%' OR LOWER(COALESCE(conta, '')) LIKE '%cartao%')
+                THEN valor ELSE 0 END), 0.0),
+            COALESCE(SUM(CASE
+                WHEN tipo = 'Despesa'
+                     AND COALESCE(categoria, '') != ?
+                THEN valor ELSE 0 END), 0.0)
+        FROM lancamentos
+        WHERE user_id = ? AND SUBSTR(COALESCE(data_pagamento, data_vencimento, ''), 1, 4) = ?
+    ''', (CATEGORIA_SEM_CLASSIFICACAO, int(user_id), ano_str))
+    row_tot = cursor.fetchone()
+    conn.close()
+    entradas = float(row_tot[0] or 0.0) if row_tot else 0.0
+    estornos_cartao = float(row_tot[1] or 0.0) if row_tot else 0.0
+    despesas = float(row_tot[2] or 0.0) if row_tot else 0.0
+    return saldo_inicial + entradas - (despesas - estornos_cartao)
+
+
+def obter_gastos_caixinhas_mes(user_id: int, ano: int, mes: int) -> dict:
+    """Retorna os totais gastos no mês por Caixinha (50/30/20) em 1 única query SQL leve."""
+    init_db()
+    conn = db_connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute('''
+        SELECT categoria, COALESCE(SUM(valor), 0.0)
+        FROM lancamentos
+        WHERE user_id = ?
+          AND tipo = 'Despesa'
+          AND SUBSTR(data_vencimento, 1, 4) = ?
+          AND SUBSTR(data_vencimento, 6, 2) = ?
+        GROUP BY categoria
+    ''', (int(user_id), str(ano), f"{int(mes):02d}"))
+    rows = cursor.fetchall()
+    conn.close()
+    totais = {str(r[0]): float(r[1] or 0.0) for r in rows}
+    return {
+        "Necessidade (50%)": totais.get("Necessidade (50%)", 0.0),
+        "Desejo (30%)": totais.get("Desejo (30%)", 0.0),
+        "Investimento (20%)": totais.get("Investimento (20%)", 0.0),
+    }
+
+
+def obter_resumo_termometro_503020(user_id: int, ano: int, mes: int | None = None) -> dict:
+    """
+    Calcula os totais reais do Termômetro 50/30/20 em 1 única consulta SQL leve,
+    seguindo a mesma regra contábil do Painel Executivo (data_pagamento com fallback
+    para data_vencimento, sem dupla contagem de fatura de cartão e descontando estornos).
+    """
+    init_db()
+    conn = db_connect(DB_NAME)
+    cursor = conn.cursor()
+    filtro_mes_sql = ""
+    params = [
+        CATEGORIA_SEM_CLASSIFICACAO,
+        CATEGORIA_SEM_CLASSIFICACAO,
+        int(user_id),
+        str(ano),
+    ]
+    if mes is not None:
+        filtro_mes_sql = " AND SUBSTR(COALESCE(data_pagamento, data_vencimento, ''), 6, 2) = ?"
+        params.append(f"{int(mes):02d}")
+
+    cursor.execute(f'''
+        SELECT
+            COALESCE(SUM(CASE WHEN tipo = 'Despesa' AND categoria = 'Necessidade (50%)' THEN valor ELSE 0 END), 0.0),
+            COALESCE(SUM(CASE WHEN tipo = 'Despesa' AND categoria = 'Desejo (30%)' THEN valor ELSE 0 END), 0.0),
+            COALESCE(SUM(CASE WHEN tipo = 'Despesa' AND categoria = 'Investimento (20%)' THEN valor ELSE 0 END), 0.0),
+            COALESCE(SUM(CASE WHEN tipo = 'Despesa' AND COALESCE(categoria, '') != ? THEN valor ELSE 0 END), 0.0),
+            COALESCE(SUM(CASE
+                WHEN tipo = 'Receita'
+                     AND (LOWER(COALESCE(conta, '')) LIKE '%cartão%' OR LOWER(COALESCE(conta, '')) LIKE '%cartao%')
+                THEN valor ELSE 0 END), 0.0),
+            COALESCE(SUM(CASE
+                WHEN tipo IN ('Receita', 'Outras Receitas', 'Resgate de Investimento')
+                     AND LOWER(COALESCE(conta, '')) NOT LIKE '%cartão%'
+                     AND LOWER(COALESCE(conta, '')) NOT LIKE '%cartao%'
+                THEN valor ELSE 0 END), 0.0),
+            COUNT(CASE WHEN tipo = 'Despesa' AND COALESCE(categoria, '') != ? THEN 1 END)
+        FROM lancamentos
+        WHERE user_id = ?
+          AND SUBSTR(COALESCE(data_pagamento, data_vencimento, ''), 1, 4) = ?
+          {filtro_mes_sql}
+    ''', tuple(params))
+    row = cursor.fetchone()
+    conn.close()
+
+    nec = float(row[0] or 0.0) if row else 0.0
+    des = float(row[1] or 0.0) if row else 0.0
+    inv = float(row[2] or 0.0) if row else 0.0
+    desp_brutas = float(row[3] or 0.0) if row else 0.0
+    estornos = float(row[4] or 0.0) if row else 0.0
+    entradas = float(row[5] or 0.0) if row else 0.0
+    qtd_desp = int(row[6] or 0) if row else 0
+    total_despesas = max(desp_brutas - estornos, 0.0)
+
+    return {
+        "necessidades": nec,
+        "desejos": des,
+        "investimentos": inv,
+        "total_despesas": total_despesas,
+        "total_entradas": entradas,
+        "qtd_despesas": qtd_desp,
+    }

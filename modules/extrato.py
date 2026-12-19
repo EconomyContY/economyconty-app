@@ -28,14 +28,14 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
     MAPA_SUBCATEGORIA_503020 = database.MAPA_SUBCATEGORIA_503020
     inferir_subcategoria_icone = database.inferir_subcategoria_icone
 
-    st.markdown("""
-    <div style="margin-bottom: 1.5rem; padding-bottom: 0.8rem; border-bottom: 1px solid rgba(212, 175, 55, 0.2);">
-        <h1 style="margin: 0; font-size: 2rem; font-weight: 800; background: linear-gradient(90deg, #F9FAFB, #D4AF37); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            📊 Extrato Consolidado & Alertas
-        </h1>
-        <p style="margin: 4px 0 0 0; color: #9CA3AF; font-size: 0.9rem;">Acompanhe o status dos pagamentos com filtro por período, busca rápida e alertas visuais de vencimento</p>
-    </div>
-    """, unsafe_allow_html=True)
+    from ui_components import render_cabecalho_pagina
+    render_cabecalho_pagina(
+        icone="📊",
+        titulo="Extrato Consolidado & Alertas",
+        subtitulo="Acompanhe o status dos pagamentos com filtro por período, busca rápida e alertas visuais de vencimento",
+        tag="CONTAS & AUDITORIA",
+        cor_destaque="#FFD86B",
+    )
     df = listar_lancamentos()
     
     if not df.empty:
@@ -284,7 +284,15 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                 tabela_colorida = df_colorida.style.apply(aplicar_cores, axis=1)
                 st.dataframe(tabela_colorida, width='stretch')
             else:
-                # DataFrame para edição direta
+                # DataFrame para edição direta (converte Data do Pgto. para objeto date para usar calendário editável)
+                def _to_date_clean(v):
+                    if v is None or pd.isna(v):
+                        return None
+                    if hasattr(v, "date") and callable(v.date):
+                        return v.date()
+                    return v
+
+                datas_pgto_ed = [_to_date_clean(v) for v in df_filtrado['data_pagamento_dt'].values]
                 df_editor = pd.DataFrame({
                     'id': df_filtrado['id'].values,
                     'Tipo': df_display['tipo'].values,
@@ -295,7 +303,7 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                     'Categoria': df_display['categoria_503020'].values,
                     'Conta/Banco': df_display['banco'].values,
                     'Status': df_display['status'].values,
-                    'Data do Pgto.': df_display['data_pagamento_fmt'].values,
+                    'Data do Pgto.': datas_pgto_ed,
                     'tributavel': df_display.get('tributavel', 0).values,
                     'dedutivel': df_display.get('dedutivel', 0).values,
                 })
@@ -343,7 +351,12 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                         required=True,
                         width="small"
                     ),
-                    "Data do Pgto.": st.column_config.TextColumn("Data do Pgto.", disabled=True, width="small"),
+                    "Data do Pgto.": st.column_config.DateColumn(
+                        "Data do Pgto. 📅",
+                        help="Toque duas vezes na data para abrir o calendário e ajustar a data de pagamento",
+                        format="DD/MM/YYYY",
+                        width="small"
+                    ),
                     "tributavel": st.column_config.NumberColumn("tributavel", disabled=True, width="small"),
                     "dedutivel": st.column_config.NumberColumn("dedutivel", disabled=True, width="small"),
                 }
@@ -356,18 +369,29 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                 df_editado = st.data_editor(
                     df_editor,
                     column_config=col_config,
-                    disabled=[c for c in df_editor.columns if c not in ["Tipo", "Categoria", "Subcategoria", "Status"]],
+                    column_order=[c for c in df_editor.columns if c not in ("tributavel", "dedutivel")],
+                    disabled=[c for c in df_editor.columns if c not in ["Tipo", "Categoria", "Subcategoria", "Status", "Data do Pgto."]],
                     hide_index=True,
                     width='stretch',
                     key=f"editor_extrato_{assinatura_filtro}"
                 )
 
-                # Detecta alterações
+                def _norm_dt_iso(val):
+                    if val is None or pd.isna(val):
+                        return ""
+                    if hasattr(val, "strftime"):
+                        return val.strftime("%Y-%m-%d")
+                    return str(val).strip()[:10]
+
+                # Detecta alterações (incluindo Data do Pgto.)
+                dt_ed_norm = df_editado['Data do Pgto.'].apply(_norm_dt_iso)
+                dt_orig_norm = df_editor['Data do Pgto.'].apply(_norm_dt_iso)
                 diff_mask = (
                     (df_editado['Tipo'] != df_editor['Tipo']) |
                     (df_editado['Categoria'] != df_editor['Categoria']) |
                     (df_editado['Subcategoria'] != df_editor['Subcategoria']) |
-                    (df_editado['Status'] != df_editor['Status'])
+                    (df_editado['Status'] != df_editor['Status']) |
+                    (dt_ed_norm != dt_orig_norm)
                 )
                 alteracoes_pendentes = df_editado[diff_mask]
                 qtd_alt = len(alteracoes_pendentes)
@@ -382,6 +406,7 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                                 sub_nova = r['Subcategoria']
                                 cat_nova = r['Categoria']
                                 status_novo = r['Status']
+                                dt_pgto_nova = _norm_dt_iso(r['Data do Pgto.'])
                                 if tipo_novo != df_editor.loc[idx_r, 'Tipo']:
                                     if sub_nova == df_editor.loc[idx_r, 'Subcategoria']:
                                         sub_nova = inferir_subcategoria_icone(r['Descrição'], tipo_novo, cat_nova)
@@ -391,7 +416,7 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                                     cat_nova = MAPA_SUBCATEGORIA_503020.get(sub_nova, cat_nova)
                                     if sub_nova in SUBCATEGORIAS_RECEITAS and tipo_novo == "Despesa":
                                         tipo_novo = "Receita" if sub_nova in ("💼 Salário & Proventos", "🏛️ Benefício / INSS") else "Outras Receitas"
-                                lista_upd.append((tipo_novo, cat_nova, sub_nova, status_novo, int(r['id'])))
+                                lista_upd.append((tipo_novo, cat_nova, sub_nova, status_novo, dt_pgto_nova, int(r['id'])))
                             atualizar_categorias_lote(lista_upd)
                             st.session_state["ver_ed_ext"] = st.session_state.get("ver_ed_ext", 0) + 1
                             st.success(f"🎉 {len(lista_upd)} lançamento(s) atualizado(s) com sucesso!")
@@ -403,10 +428,33 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                     if qtd_alt > 0:
                         st.info(f"⚠️ Há **{qtd_alt}** lançamento(s) alterado(s) na tabela. Clique no botão ao lado para salvar.")
                     else:
-                        st.caption("Altere **Tipo (Despesa/Receita)**, **Categoria (Ícone)**, **Regra 50/30/20** ou **Status** diretamente na tabela acima e clique em salvar.")
+                        st.caption("Altere **Tipo**, **Categoria (Ícone)**, **Regra 50/30/20**, **Status** ou **Data do Pgto. 📅** diretamente na tabela acima e clique em salvar.")
 
-            # Formulário rápido de reclassificação individual e por lote
-            with st.expander("⚡ Reclassificar Lançamento ou Converter Lote Inteiro (Despesa ↔ Receita)"):
+            # Formulário rápido de reclassificação individual, ajuste de data e por lote
+            with st.expander("⚡ Reclassificar Lançamento, Ajustar Data de Pagamento ou Converter Lote"):
+                st.markdown("##### 📅 Ajustar Data de Pagamento (Prático no Celular)")
+                opcoes_itens_dt = {
+                    f"ID {r['id']} | {r['descricao']} (R$ {float(r['valor']):,.2f}) — Pgto atual: {r.get('data_pagamento') or r.get('data_vencimento')}": (int(r['id']), r.get('data_pagamento_dt') or r.get('data_vencimento_dt') or date.today())
+                    for _, r in df_filtrado.iterrows()
+                }
+                c_dt_e1, c_dt_e2, c_dt_e3 = st.columns([2.3, 1.1, 1.0], vertical_alignment="bottom")
+                with c_dt_e1:
+                    item_dt_sel = st.selectbox("Escolha o Lançamento:", list(opcoes_itens_dt.keys()), key="sel_item_dt_pgto_form")
+                id_dt_alvo, dt_atual_item = opcoes_itens_dt[item_dt_sel]
+                if pd.isna(dt_atual_item):
+                    dt_atual_item = date.today()
+                elif hasattr(dt_atual_item, "date") and callable(dt_atual_item.date):
+                    dt_atual_item = dt_atual_item.date()
+                with c_dt_e2:
+                    nova_dt_pgto_in = st.date_input("Nova Data de Pagamento:", value=dt_atual_item, format="DD/MM/YYYY", key=f"in_nova_dt_pgto_{id_dt_alvo}")
+                with c_dt_e3:
+                    if st.button("💾 Salvar Data", type="primary", use_container_width=True, key="btn_salvar_dt_pgto_form"):
+                        database.atualizar_data_pagamento_lancamento(user_id, id_dt_alvo, nova_dt_pgto_in)
+                        st.session_state["ver_ed_ext"] = st.session_state.get("ver_ed_ext", 0) + 1
+                        st.success(f"✅ Data de pagamento do lançamento #{id_dt_alvo} atualizada para {nova_dt_pgto_in.strftime('%d/%m/%Y')}!")
+                        st.rerun()
+
+                st.markdown("---")
                 st.markdown("##### 🔹 1. Reclassificar um Item Específico")
                 c_rec1, c_rec_tp, c_rec2, c_rec3, c_rec4 = st.columns([2.0, 1.0, 1.3, 1.2, 0.9], vertical_alignment="bottom")
                 with c_rec1:

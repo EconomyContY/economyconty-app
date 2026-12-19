@@ -15,14 +15,14 @@ def render_conciliacao(user_id, nome_usuario="", manu_face_b64=""):
     def salvar_saldo_inicial(banco, ano, valor):
         return database.salvar_saldo_inicial(user_id, banco=banco, ano=ano, valor=valor)
 
-    st.markdown("""
-    <div style="margin-bottom: 1.5rem; padding-bottom: 0.8rem; border-bottom: 1px solid rgba(212, 175, 55, 0.2);">
-        <h1 style="margin: 0; font-size: 2rem; font-weight: 800; background: linear-gradient(90deg, #F9FAFB, #D4AF37); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            🤝 Conciliação Bancária
-        </h1>
-        <p style="margin: 4px 0 0 0; color: #9CA3AF; font-size: 0.9rem;">Análise executiva dos lançamentos bancários conciliados e sincronização de novos extratos CSV (Itaú)</p>
-    </div>
-    """, unsafe_allow_html=True)
+    from ui_components import render_cabecalho_pagina
+    render_cabecalho_pagina(
+        icone="🤝",
+        titulo="Conciliação Bancária",
+        subtitulo="Análise executiva dos lançamentos bancários conciliados e sincronização de novos extratos CSV",
+        tag="AUDITORIA BANCÁRIA",
+        cor_destaque="#34D399",
+    )
 
     tab_conciliacao_real, tab_cartoes, tab_graficos, tab_importar = st.tabs([
         "⚖️ Validação: Banco vs. Extrato do Sistema",

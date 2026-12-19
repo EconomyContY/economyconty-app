@@ -4,20 +4,26 @@ import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime, date
 import os
-import importlib
 import db_engine
 import database
 import auth
 import termo_piloto
 import asaas_gateway
-try:
-    importlib.reload(db_engine)
-    importlib.reload(database)
-    importlib.reload(auth)
-    importlib.reload(termo_piloto)
-    importlib.reload(asaas_gateway)
-except Exception:
-    pass
+import ui_components
+from ui_components import (
+    render_cabecalho_pagina,
+    instalar_tema_graficos_3d,
+    render_termometro_3_caixinhas,
+    render_alertas_termometro_503020,
+)
+
+@st.cache_data(show_spinner=False)
+def _ler_imagem_b64_cache(caminho_arquivo: str) -> str:
+    import base64
+    if os.path.exists(caminho_arquivo):
+        with open(caminho_arquivo, "rb") as _f_im:
+            return base64.b64encode(_f_im.read()).decode("utf-8")
+    return ""
 
 from auth import (
     init_auth_db, verificar_credenciais, cadastrar_usuario, alterar_senha,
@@ -31,7 +37,9 @@ from auth import (
     obter_status_assinatura_usuario, registrar_pagamento_asaas,
     obter_ultimo_pagamento_pendente, listar_pagamentos_usuario,
     listar_todos_pagamentos_asaas, ativar_plano_por_pagamento,
-    atualizar_status_pagamento_asaas, sincronizar_pagamentos_usuario_asaas
+    atualizar_status_pagamento_asaas, sincronizar_pagamentos_usuario_asaas,
+    criar_sessao_persistente, validar_sessao_persistente, revogar_sessao_persistente,
+    eh_usuario_admin, usuario_tem_acesso_ativo
 )
 from database import (
     init_db, adicionar_lancamento, excluir_lancamento, 
@@ -98,10 +106,56 @@ html, body, [class*="css"] {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif !important;
 }
 
+/* Ocultar ícone cinza de âncora (link) nos títulos do Streamlit */
+[data-testid="stHeaderActionElements"], a.header-anchor {
+    display: none !important;
+}
+
+/* Impede barra superior branca e botão Download invisível em celulares no modo claro */
+header[data-testid="stHeader"] {
+    background: rgba(10, 29, 36, 0.96) !important;
+    border-bottom: 1px solid rgba(194, 163, 92, 0.18) !important;
+}
+header[data-testid="stHeader"] button,
+header[data-testid="stHeader"] svg {
+    color: #FFDE7A !important;
+    fill: #FFDE7A !important;
+}
+[data-testid="stDownloadButton"] button,
+[data-testid="stLinkButton"] a {
+    background: linear-gradient(135deg, rgba(14, 54, 70, 0.95) 0%, rgba(9, 32, 42, 0.98) 100%) !important;
+    color: #FFDE7A !important;
+    border: 1.5px solid rgba(212, 175, 55, 0.65) !important;
+    border-radius: 10px !important;
+    font-weight: 700 !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32) !important;
+}
+[data-testid="stDownloadButton"] button *,
+[data-testid="stLinkButton"] a * {
+    color: #FFDE7A !important;
+}
+[data-testid="stDownloadButton"] button:hover,
+[data-testid="stLinkButton"] a:hover {
+    background: linear-gradient(135deg, rgba(212, 175, 55, 0.28) 0%, rgba(14, 54, 70, 0.98) 100%) !important;
+    border-color: #FFDE7A !important;
+}
+[data-testid="stDownloadButton"] button[kind="primary"],
+[data-testid="stLinkButton"] a[kind="primary"] {
+    background: linear-gradient(135deg, #FFDE7A 0%, #D4AF37 60%, #B88928 100%) !important;
+    color: #041418 !important;
+    border-color: #FFDE7A !important;
+}
+[data-testid="stDownloadButton"] button[kind="primary"] *,
+[data-testid="stLinkButton"] a[kind="primary"] * {
+    color: #041418 !important;
+}
+
 h1, h2, h3, .brand-title {
     font-family: 'Georgia', 'Playfair Display', serif !important;
     letter-spacing: 0.02em;
     text-transform: none !important;
+    color: #FFFFFF !important;
+    text-shadow: 0 2px 12px rgba(255, 216, 107, 0.22);
 }
 
 h4, h5, h6, .stMarkdown h4, .stMarkdown h5 {
@@ -431,12 +485,68 @@ section[data-testid="stSidebar"] [data-testid="stRadio"] label[data-checked="tru
 </style>
 """)
 
-# Gestão de Sessão do Usuário
+instalar_tema_graficos_3d()
+
+COOKIE_SESSAO_COM = "ec_com_session"
+
+
+def _ler_cookie_com() -> str:
+    try:
+        return str(st.context.cookies.get(COOKIE_SESSAO_COM, "") or "").strip()
+    except Exception:
+        return ""
+
+
+def _gravar_cookie_com(valor: str, dias: int = 30):
+    import streamlit.components.v1 as _comp_ck
+    max_age = int(dias) * 86400 if valor else 0
+    exp_extra = "" if valor else "; expires=Thu, 01 Jan 1970 00:00:00 GMT"
+    nonce_ck = int(datetime.now().timestamp() * 1_000_000)
+    _comp_ck.html(
+        f"""<!-- ck:{nonce_ck} -->
+        <script>
+        try {{
+            var isHttps = window.parent.location.protocol === "https:";
+            var sec = isHttps ? "; Secure" : "";
+            window.parent.document.cookie = "{COOKIE_SESSAO_COM}=" + encodeURIComponent("{valor}") + "; path=/; max-age={max_age}{exp_extra}; SameSite=Lax" + sec;
+        }} catch(e) {{}}
+        </script>""",
+        height=0,
+    )
+
+
+# Gestão de Sessão do Usuário (com restauração automática segura via Cookie + Banco)
 if "usuario_logado" not in st.session_state:
     st.session_state.usuario_logado = False
     st.session_state.user_id = None
     st.session_state.nome_usuario = ""
     st.session_state.plano_usuario = "Gratuito"
+
+if st.session_state.pop("_limpar_cookie_com", False):
+    _gravar_cookie_com("", dias=0)
+elif not st.session_state.usuario_logado:
+    _tk_cookie = _ler_cookie_com()
+    if _tk_cookie:
+        _ok_s, _uid_s, _nome_s, _plano_s = validar_sessao_persistente(_tk_cookie)
+        if _ok_s:
+            try:
+                _ok_sp, _msg_sp, _det_sp = sincronizar_pagamentos_usuario_asaas(_uid_s)
+                if _ok_sp and _det_sp.get("plano"):
+                    _plano_s = _det_sp["plano"]
+                    st.session_state["toast_plano_ativado"] = _msg_sp
+            except Exception:
+                pass
+            st.session_state.usuario_logado = True
+            st.session_state.user_id = _uid_s
+            st.session_state.nome_usuario = _nome_s
+            st.session_state.plano_usuario = _plano_s
+            st.session_state["_session_token_com"] = _tk_cookie
+            if "nav_menu_comercial" not in st.session_state:
+                st.session_state["nav_menu_comercial"] = "🌡️ Termômetro 50/30/20"
+
+if st.session_state.usuario_logado and st.session_state.get("_pendente_cookie_com"):
+    _tk_novo_com = st.session_state.pop("_pendente_cookie_com")
+    _gravar_cookie_com(_tk_novo_com, dias=30)
 
 # ==============================================================================
 # TELA DE LOGIN & CADASTRO (MULTI-TENANT / COMERCIAL)
@@ -562,12 +672,8 @@ if not st.session_state.usuario_logado:
     col_art, col_auth = st.columns([1, 1.15], gap="large")
     
     with col_art:
-        import base64
-        poster_b64 = ""
         poster_file = "manu_avatar.jpg" if os.path.exists("manu_avatar.jpg") else "logo_economyconty.jpg"
-        if os.path.exists(poster_file):
-            with open(poster_file, "rb") as f_img:
-                poster_b64 = base64.b64encode(f_img.read()).decode("utf-8")
+        poster_b64 = _ler_imagem_b64_cache(poster_file)
                 
         if poster_b64:
             st.html(f"""
@@ -584,22 +690,23 @@ if not st.session_state.usuario_logado:
         st.html("""
         <div class="notranslate" translate="no" style="margin-bottom: 16px;">
             <div style="display: inline-flex; align-items: center; gap: 6px; background: rgba(212, 175, 55, 0.18); border: 1px solid rgba(212, 175, 55, 0.45); border-radius: 20px; padding: 5px 14px; margin-bottom: 10px;">
-                <span style="color: #ECC86A; font-size: 0.78rem; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase;">Portal Executivo • Ambiente Demo & Comercial</span>
+                <span style="color: #ECC86A; font-size: 0.78rem; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase;">Portal Oficial • EconomyContY</span>
             </div>
             <div style="color: #FFFFFF; font-family: 'Cinzel', serif; font-size: 1.65rem; font-weight: 700; letter-spacing: 0.8px; line-height: 1.2; text-shadow: 0 2px 10px rgba(0,0,0,0.5);">
                 Finanças & Consultoria
             </div>
             <div style="color: #B5D5DC; font-size: 0.88rem; margin-top: 5px; font-weight: 500;">
-                Plataforma Comercial de Inteligência Contábil & Gestão Patrimonial
+                Plataforma de Inteligência Contábil, 3 Caixinhas (50/30/20) & Gestão Patrimonial
             </div>
         </div>
         """)
         
-        tab_login, tab_cadastro, tab_planos_login = st.tabs(["🔐 Entrar na Conta", "✨ Criar Nova Conta", "👑 Planos & Preços"])
+        tab_login, tab_cadastro, tab_planos_login = st.tabs(["🔐 Entrar na Conta", "✨ Criar Conta (7 Dias Grátis)", "👑 Planos & Preços"])
         
         with tab_login:
             identificador = st.text_input("Usuário ou E-mail", key="login_user", placeholder="ex: seu.usuario ou seu@email.com")
             senha = st.text_input("Senha", type="password", key="login_pass", placeholder="••••••••")
+            manter_conectado = st.checkbox("🔐 Manter conectado neste dispositivo (só sair ao clicar em Sair)", value=True, key="chk_keep_logged_com")
             
             if st.button("ACESSAR PLATAFORMA", use_container_width=True):
                 if not identificador or not senha:
@@ -614,11 +721,18 @@ if not st.session_state.usuario_logado:
                                 st.session_state["toast_plano_ativado"] = msg_sync_pg
                         except Exception:
                             pass
+                        if manter_conectado:
+                            _tk_criado = criar_sessao_persistente(uid, dias_validade=30)
+                            st.session_state["_session_token_com"] = _tk_criado
+                            st.session_state["_pendente_cookie_com"] = _tk_criado
+                        else:
+                            st.session_state["_session_token_com"] = ""
+                            st.session_state["_limpar_cookie_com"] = True
                         st.session_state.usuario_logado = True
                         st.session_state.user_id = uid
                         st.session_state.nome_usuario = nome
                         st.session_state.plano_usuario = plano
-                        st.session_state["nav_menu_comercial"] = "✍️ Lançamentos"
+                        st.session_state["nav_menu_comercial"] = "🌡️ Termômetro 50/30/20"
                         st.rerun()
                     else:
                         st.error("Credenciais inválidas. Verifique seu usuário e senha.")
@@ -687,25 +801,26 @@ if not st.session_state.usuario_logado:
                 st.markdown(TERMO_ACEITE_LGPD_TEXTO)
             
         with tab_cadastro:
-            novo_nome = st.text_input("Seu Nome Completo", key="cad_nome", placeholder="Ex: Emanuela Freires")
-            novo_user = st.text_input("Escolha um Nome de Usuário", key="cad_user", placeholder="Ex: emanuela")
-            novo_email = st.text_input("Seu E-mail", key="cad_email", placeholder="Ex: emanuela@contabilidade.com")
+            st.info("🎁 **Teste Grátis por 7 Dias:** Crie sua conta agora sem informar cartão de crédito e use o método completo das 3 Caixinhas!")
+            novo_nome = st.text_input("Seu Nome Completo", key="cad_nome", placeholder="Ex: Maria Clara Souza")
+            novo_user = st.text_input("Escolha um Nome de Usuário", key="cad_user", placeholder="Ex: maria.clara")
+            novo_email = st.text_input("Seu E-mail", key="cad_email", placeholder="Ex: maria@email.com")
             nova_senha = st.text_input("Crie uma Senha (mín. 6 dígitos)", type="password", key="cad_pass", placeholder="••••••••")
             
-            with st.expander("📜 Ler Termo de Aceite, Segurança de Dados (LGPD) e Regras de Teste (Obrigatório)", expanded=False):
+            with st.expander("📜 Ler Termo de Uso e Privacidade de Dados (LGPD — Obrigatório)", expanded=False):
                 st.markdown(TERMO_ACEITE_LGPD_TEXTO)
                 
             aceite_lgpd = st.checkbox(
-                "✅ Li e concordo com os Termos de Uso, Diretrizes de Segurança de Dados (LGPD) e Regras do Programa de Testes do EconomyContY.",
+                "✅ Li e concordo com os Termos de Uso e Diretrizes de Segurança de Dados (LGPD) do EconomyContY.",
                 value=False,
                 key="cad_aceite_lgpd"
             )
             
-            if st.button("CRIAR MINHA CONTA", use_container_width=True):
+            if st.button("CRIAR MINHA CONTA GRÁTIS (7 DIAS)", use_container_width=True):
                 if not novo_nome or not novo_user or not nova_senha:
                     st.warning("Preencha nome, usuário e senha para cadastrar.")
                 elif not aceite_lgpd:
-                    st.warning("⚠️ Para criar sua conta e participar dos testes, é obrigatório ler e marcar o aceite do Termo de Segurança de Dados (LGPD) e Regras de Teste.")
+                    st.warning("⚠️ Para criar sua conta, é obrigatório ler e marcar o aceite do Termo de Uso e Segurança de Dados (LGPD).")
                 else:
                     ok, msg, uid = cadastrar_usuario(novo_user, novo_nome, novo_email, nova_senha, aceitou_termos=aceite_lgpd)
                     if ok:
@@ -790,7 +905,11 @@ if not st.session_state.usuario_logado:
 # ==============================================================================
 user_id = st.session_state.user_id
 nome_usuario = st.session_state.nome_usuario
-_dados_usr_atual = obter_dados_usuario(user_id) or {"usuario": "", "email": "", "nome": nome_usuario}
+_cache_usr = st.session_state.get("_cache_dados_usr")
+if not _cache_usr or _cache_usr.get("id") != user_id:
+    _cache_usr = obter_dados_usuario(user_id) or {"id": user_id, "usuario": "", "email": "", "nome": nome_usuario, "exige_termo_piloto": 0, "termo_piloto_assinado": 1}
+    st.session_state["_cache_dados_usr"] = _cache_usr
+_dados_usr_atual = _cache_usr
 
 # ------------------------------------------------------------------------------
 # GATE DE ASSINATURA ELETRÔNICA DO TERMO DO TESTE PILOTO (SEM PRECISAR DE GOV.BR)
@@ -827,11 +946,13 @@ if st.session_state.get("termo_recem_assinado_info"):
     with c_ok3:
         if st.button("🚀 ENTRAR NO ECONOMYCONTY AGORA", type="primary", use_container_width=True, key="btn_entrar_pos_termo"):
             st.session_state.pop("termo_recem_assinado_info", None)
+            st.session_state.pop("_cache_dados_usr", None)
             st.session_state["nav_menu_comercial"] = "✍️ Lançamentos"
             st.rerun()
     st.stop()
 
-if usuario_precisa_assinar_termo(user_id):
+_precisa_termo_agora = bool(_dados_usr_atual.get("exige_termo_piloto") == 1 and _dados_usr_atual.get("termo_piloto_assinado") == 0)
+if _precisa_termo_agora:
     st.markdown(f"""
     <div style="background: linear-gradient(135deg, #112D30 0%, #0A2229 100%); border: 1.5px solid #C2A35C; border-radius: 16px; padding: 22px 26px; margin-bottom: 16px; box-shadow: 0 12px 30px rgba(0,0,0,0.4);">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
@@ -913,6 +1034,10 @@ if usuario_precisa_assinar_termo(user_id):
             submit_sair = st.form_submit_button("🚪 Sair da Conta", use_container_width=True)
 
         if submit_sair:
+            _tk_sair_t = st.session_state.pop("_session_token_com", "") or _ler_cookie_com()
+            if _tk_sair_t:
+                revogar_sessao_persistente(_tk_sair_t)
+            st.session_state["_limpar_cookie_com"] = True
             st.session_state.usuario_logado = False
             st.session_state.user_id = None
             st.session_state.nome_usuario = ""
@@ -998,38 +1123,20 @@ if usuario_precisa_assinar_termo(user_id):
                     "nome_arquivo": f"Termo_Piloto_EconomyContY_{nome_arq_limpo}_{prot_termo}.pdf",
                     "email_msg": msg_email_env if enviado_ok else "Documento assinado e arquivado com sucesso na plataforma da Emanuela Freires (você já pode baixar sua cópia em PDF abaixo).",
                 }
+                st.session_state.pop("_cache_dados_usr", None)
                 st.rerun()
 
     st.stop()
 
 # Barra Lateral Estilo App Mobile (Referência de Mercado: Perfil + Saldo no Topo + Menu 1 Clique)
 if "nav_menu_comercial" not in st.session_state:
-    st.session_state["nav_menu_comercial"] = "✍️ Lançamentos"
+    st.session_state["nav_menu_comercial"] = "🌡️ Termômetro 50/30/20"
 if "nav_redirect_menu" in st.session_state and st.session_state["nav_redirect_menu"]:
     st.session_state["nav_menu_comercial"] = st.session_state.pop("nav_redirect_menu")
 
-# Calcula o Saldo: Saldo Inicial de 01/01/2026 + Entradas - Saídas (mesma regra do Painel Principal)
+# Calcula o Saldo da Sidebar em 1 única consulta SQL agregada ultrarrápida
 try:
-    from database import listar_lancamentos as _listar_lanc_sb, obter_saldo_inicial as _obter_si_sb
-    _df_sb = _listar_lanc_sb(user_id)
-    _si_sb = float(_obter_si_sb(user_id, banco="Itaú", ano=2026))
-    if not _df_sb.empty:
-        _df_sb["valor"] = pd.to_numeric(_df_sb["valor"], errors="coerce").fillna(0.0)
-        _df_sb["data_pagamento"] = pd.to_datetime(_df_sb["data_pagamento"], errors="coerce")
-        _df_2026_sb = _df_sb[_df_sb["data_pagamento"].dt.year == 2026]
-        _df_sem_cartao_sb = _df_2026_sb[~_df_2026_sb["banco"].astype(str).str.contains("Cartão", case=False, na=False)]
-        _estornos_cartao_sb = _df_2026_sb[
-            (_df_2026_sb["tipo"] == "Receita")
-            & (_df_2026_sb["banco"].astype(str).str.contains("Cartão", case=False, na=False))
-        ]["valor"].sum()
-        _ent_sb = _df_sem_cartao_sb[_df_sem_cartao_sb["tipo"].isin(["Receita", "Outras Receitas", "Resgate de Investimento"])]["valor"].sum()
-        _desp_sb = _df_2026_sb[
-            (_df_2026_sb["tipo"] == "Despesa")
-            & (_df_2026_sb["categoria_503020"] != "Sem Classificação (Fatura Cartão)")
-        ]["valor"].sum() - _estornos_cartao_sb
-        _saldo_atual_sb = float(_si_sb) + float(_ent_sb) - float(_desp_sb)
-    else:
-        _saldo_atual_sb = float(_si_sb)
+    _saldo_atual_sb = float(database.obter_saldo_rapido_sidebar(user_id, ano=2026))
 except Exception:
     _saldo_atual_sb = 0.0
 
@@ -1039,11 +1146,7 @@ if _saldo_sb_fmt.endswith(",00"):
 else:
     _saldo_sb_curto = _saldo_sb_fmt
 
-import base64
-manu_face_b64 = ""
-if os.path.exists("manu_face.png"):
-    with open("manu_face.png", "rb") as f_img:
-        manu_face_b64 = base64.b64encode(f_img.read()).decode("utf-8")
+manu_face_b64 = _ler_imagem_b64_cache("manu_face.png")
 
 with st.sidebar:
     if manu_face_b64:
@@ -1129,7 +1232,10 @@ with st.sidebar:
 
     # --- LISTA DE MENU EM 1 TOQUE (ESTILO DRAWER NATIVO DA REFERÊNCIA) ---
     ITENS_MENU_DRAWER = [
+        ("🌡️  Termômetro 50/30/20", "🌡️ Termômetro 50/30/20"),
         ("✍️  Lançamentos & 3 Caixinhas", "✍️ Lançamentos"),
+        ("📸  Scanner de Cupom (IA)", "📸 Scanner de Cupom"),
+        ("📂  Importar Extrato (CSV)", "📂 Importar CSV"),
         ("🪙  Painel & Gráficos", "🏠 Painel Principal"),
         ("💰  Contas & Extrato", "📊 Extrato e Alertas"),
         ("📝  Lembretes & Anotações", "📝 Lembretes & Anotações"),
@@ -1141,7 +1247,7 @@ with st.sidebar:
         ("⚙️  Configurações", "⚙️ Minha Conta"),
     ]
 
-    menu_atual = st.session_state.get("nav_menu_comercial", "✍️ Lançamentos")
+    menu_atual = st.session_state.get("nav_menu_comercial", "🌡️ Termômetro 50/30/20")
     for rotulo_visivel, chave_destino in ITENS_MENU_DRAWER:
         ativo = (menu_atual == chave_destino)
         if st.button(
@@ -1189,6 +1295,10 @@ with st.sidebar:
         st.caption("📩 **Suporte EconomyContY:**\nEnvie dúvidas ou sugestões para a equipe técnica ou acesse **⚙️ Configurações**.")
 
     if st.button("🚪  Sair da Conta", key="btn_sb_logout", use_container_width=True, type="secondary"):
+        _tk_sair = st.session_state.pop("_session_token_com", "") or _ler_cookie_com()
+        if _tk_sair:
+            revogar_sessao_persistente(_tk_sair)
+        st.session_state["_limpar_cookie_com"] = True
         st.session_state.usuario_logado = False
         st.session_state.user_id = None
         st.session_state.nome_usuario = ""
@@ -1202,7 +1312,7 @@ with st.sidebar:
     </div>
     """, unsafe_allow_html=True)
 
-menu = st.session_state.get("nav_menu_comercial", "✍️ Lançamentos")
+menu = st.session_state.get("nav_menu_comercial", "🌡️ Termômetro 50/30/20")
 user_id = st.session_state.user_id
 nome_usuario = st.session_state.nome_usuario
 
@@ -1235,21 +1345,11 @@ st.html("""
 </style>
 """)
 
-_mapa_titulo_menu_com = {chave: rotulo.replace("  ", " ") for rotulo, chave in ITENS_MENU_DRAWER}
-_titulo_pagina_atual_com = _mapa_titulo_menu_com.get(menu, menu)
-
-col_btn_menu_com, col_badge_pag_com = st.columns([1.2, 2.8], vertical_alignment="center")
+col_btn_menu_com, _ = st.columns([1.2, 2.8], vertical_alignment="center")
 with col_btn_menu_com:
     if st.button("☰ Voltar para o Menu", key="btn_voltar_menu_topo_com", use_container_width=True):
         st.session_state["_acao_sidebar_com"] = ("abrir", int(datetime.now().timestamp() * 1_000_000))
         st.rerun()
-with col_badge_pag_com:
-    st.html(
-        f'<div class="notranslate" translate="no" style="background: rgba(14, 54, 70, 0.58); border: 1px solid rgba(194, 163, 92, 0.32); border-radius: 12px; padding: 8px 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px;">'
-        f'<span style="font-size: 0.78rem; color: #B5D5DC; font-weight: 600;">Tela atual</span>'
-        f'<span style="font-size: 0.92rem; color: #FFDE7A; font-weight: 800;">{_titulo_pagina_atual_com}</span>'
-        f'</div>'
-    )
 
 # Controle automático da Sidebar (Recolher ao escolher opção do menu / Abrir ao clicar em Voltar para o Menu) + Auto-Scroll
 _acao_sb_com = st.session_state.pop("_acao_sidebar_com", None)
@@ -1314,6 +1414,51 @@ if _acao_sb_com or _menu_mudou_com:
         height=0
     )
 
+# Verificação de Validade de Trial / Assinatura Comercial (Paywall Suave Asaas)
+_acesso_usr = usuario_tem_acesso_ativo(user_id)
+if _acesso_usr.get("plano"):
+    st.session_state.plano_usuario = _acesso_usr["plano"]
+
+if _acesso_usr["liberado"] and _acesso_usr.get("em_trial"):
+    _d_rest_t = _acesso_usr.get("dias_restantes")
+    _txt_dias_t = f"restam **{_d_rest_t} dia(s)**" if (_d_rest_t is not None and _d_rest_t > 0) else "**último dia grátis!**"
+    c_tr_msg, c_tr_btn = st.columns([3.0, 1.0], vertical_alignment="center")
+    with c_tr_msg:
+        st.info(f"🎁 **Período de Avaliação Grátis (7 dias):** {_txt_dias_t} (até `{_acesso_usr.get('plano_expira_em', '')}`). Garanta o **Plano Anual por R$ 97,00** e mantenha seu controle o ano inteiro!")
+    with c_tr_btn:
+        if st.button("👑 Assinar Agora", key="btn_trial_banner_go", type="primary", use_container_width=True):
+            st.session_state["nav_menu_comercial"] = "👑 Planos & Consultoria"
+            st.rerun()
+
+if not _acesso_usr["liberado"] and ("Planos" not in menu and "Consultoria" not in menu and "Minha Conta" not in menu):
+    st.html(f"""
+    <div style="background: linear-gradient(145deg, rgba(16, 62, 78, 0.94), rgba(8, 28, 38, 0.98)); border: 2px solid #FFD86B; border-radius: 18px; padding: 26px 24px; margin: 12px 0 18px 0; text-align: center; box-shadow: 0 16px 38px rgba(0,0,0,0.45);">
+        <div style="font-size: 2.2rem; margin-bottom: 6px;">👑</div>
+        <div style="font-size: 1.45rem; font-weight: 800; color: #FFFFFF; margin-bottom: 6px;">
+            {'Seu período grátis de 7 dias terminou!' if _acesso_usr['motivo'] == 'trial_expirado' else 'Sua assinatura do EconomyContY venceu!'}
+        </div>
+        <div style="font-size: 0.94rem; color: #DCEEF2; max-width: 640px; margin: 0 auto; line-height: 1.55;">
+            Fique tranquilo(a): <b>todos os seus lançamentos, metas e patrimônio continuam 100% salvos e protegidos</b>.<br>
+            Escolha seu plano abaixo (Pix ou Cartão pelo Asaas) e o seu acesso volta a ser liberado <b>automaticamente na hora</b>!
+        </div>
+    </div>
+    """)
+    c_pw1, c_pw2 = st.columns(2)
+    with c_pw1:
+        if st.button("🔥 VER PLANOS E LIBERAR MEU ACESSO AGORA", key="btn_paywall_ir_planos", type="primary", use_container_width=True):
+            st.session_state["nav_menu_comercial"] = "👑 Planos & Consultoria"
+            st.rerun()
+    with c_pw2:
+        if st.button("🔄 Já paguei — Sincronizar meu plano agora", key="btn_paywall_sync", use_container_width=True):
+            ok_pw, msg_pw, det_pw = sincronizar_pagamentos_usuario_asaas(user_id)
+            if ok_pw:
+                st.session_state.plano_usuario = det_pw.get("plano", st.session_state.plano_usuario)
+                st.session_state["toast_plano_ativado"] = msg_pw
+                st.rerun()
+            else:
+                st.warning("Ainda não encontramos um pagamento confirmado. Clique em 'Ver Planos' para concluir no Pix ou Cartão.")
+    st.stop()
+
 # Notificação persistente de evolução de Sonho / Caixinha quando houver aporte recente
 if st.session_state.get("alerta_aporte_sonho"):
     info_s = st.session_state.pop("alerta_aporte_sonho")
@@ -1331,53 +1476,146 @@ if st.session_state.get("alerta_aporte_sonho"):
         )
 
 # ------------------------------------------------------------------------------
-# ROTEAMENTO EXECUTIVO MULTI-TENANT (ECONOMYCONTY COMERCIAL & DEMO)
+# ROTEAMENTO EXECUTIVO MULTI-TENANT (ECONOMYCONTY COMERCIAL)
 # ------------------------------------------------------------------------------
-import importlib
+if "Termômetro" in menu:
+    _nomes_meses_t = {
+        1: "Janeiro", 2: "Fevereiro", 3: "Março", 4: "Abril",
+        5: "Maio", 6: "Junho", 7: "Julho", 8: "Agosto",
+        9: "Setembro", 10: "Outubro", 11: "Novembro", 12: "Dezembro",
+    }
+    _mes_hoje_t = date.today().month
+    _ano_hoje_t = date.today().year
+    _anos_op_t = list(range(2024, max(_ano_hoje_t + 2, 2028)))
+    _opcoes_mes_t = ["Acumulado do Ano"] + [f"{m:02d} — {_nomes_meses_t[m]}" for m in range(1, 13)]
 
-if "Painel Principal" in menu:
+    if "termo_home_mes_sel" not in st.session_state:
+        st.session_state["termo_home_mes_sel"] = f"{_mes_hoje_t:02d} — {_nomes_meses_t[_mes_hoje_t]}"
+    if "termo_home_ano_sel" not in st.session_state:
+        st.session_state["termo_home_ano_sel"] = _ano_hoje_t if _ano_hoje_t in _anos_op_t else _anos_op_t[-1]
+
+    c_tf1, c_tf2, c_tf3 = st.columns([1.6, 0.9, 1.0], vertical_alignment="bottom")
+    with c_tf1:
+        _mes_sel_rot = st.selectbox(
+            "📅 Período do Termômetro:",
+            _opcoes_mes_t,
+            key="termo_home_mes_sel",
+        )
+    with c_tf2:
+        _ano_sel_t = st.selectbox(
+            "📆 Ano:",
+            _anos_op_t,
+            key="termo_home_ano_sel",
+        )
+    with c_tf3:
+        _som_termo_ativo = st.toggle("🔊 Alertas sonoros", value=True, key="termo_home_som_ativo")
+
+    _mes_int_t = None if _mes_sel_rot == "Acumulado do Ano" else int(_mes_sel_rot.split(" — ")[0])
+    _periodo_rot_t = f"Acumulado de {_ano_sel_t}" if _mes_int_t is None else f"{_nomes_meses_t[_mes_int_t]} / {_ano_sel_t}"
+
+    _res_termo = database.obter_resumo_termometro_503020(user_id=user_id, ano=int(_ano_sel_t), mes=_mes_int_t)
+    _renda_ref_t = 0.0
+    if _mes_int_t is not None:
+        try:
+            _renda_ref_t = float(database.obter_renda_mensal_usuario(user_id) or 0.0)
+        except Exception:
+            _renda_ref_t = 0.0
+        if _renda_ref_t <= 0 and _res_termo["total_entradas"] > 0:
+            _renda_ref_t = _res_termo["total_entradas"]
+    elif _res_termo["total_entradas"] > 0:
+        _renda_ref_t = _res_termo["total_entradas"]
+
+    render_alertas_termometro_503020(
+        necessidades=_res_termo["necessidades"],
+        desejos=_res_termo["desejos"],
+        investimentos=_res_termo["investimentos"],
+        total_despesas=_res_termo["total_despesas"],
+        periodo_chave=f"com_{_ano_sel_t}_{_mes_int_t}",
+        som_ativo=_som_termo_ativo,
+        permitir_baloes=True,
+        key_prefix="termo_com",
+    )
+
+    _logo_termo_b64 = _ler_imagem_b64_cache("logo_economyconty.jpg")
+    render_termometro_3_caixinhas(
+        necessidades=_res_termo["necessidades"],
+        desejos=_res_termo["desejos"],
+        investimentos=_res_termo["investimentos"],
+        total_despesas=_res_termo["total_despesas"],
+        periodo_rotulo=_periodo_rot_t,
+        logo_b64=_logo_termo_b64,
+        renda_referencia=_renda_ref_t,
+        mostrar_cabecalho_marca=True,
+    )
+
+    if _mes_int_t is not None and _res_termo["total_despesas"] <= 0:
+        _res_ano_chk = database.obter_resumo_termometro_503020(user_id=user_id, ano=int(_ano_sel_t), mes=None)
+        if _res_ano_chk["total_despesas"] > 0:
+            if st.button(f"📊 Ver Termômetro Acumulado de {_ano_sel_t}", key="btn_termo_ver_ano", use_container_width=True):
+                st.session_state["termo_home_mes_sel"] = "Acumulado do Ano"
+                st.rerun()
+
+    st.markdown("<div style='height:4px;'></div>", unsafe_allow_html=True)
+    ca_t1, ca_t2, ca_t3, ca_t4 = st.columns(4)
+    with ca_t1:
+        if st.button("✍️ Lançar nas 3 Caixinhas", key="btn_home_ir_lanc", type="primary", use_container_width=True):
+            st.session_state["cx_modo_formulario"] = False
+            st.session_state["nav_menu_comercial"] = "✍️ Lançamentos"
+            st.rerun()
+    with ca_t2:
+        if st.button("📸 Scanner de Cupom (IA)", key="btn_home_ir_scan", use_container_width=True):
+            st.session_state["nav_menu_comercial"] = "📸 Scanner de Cupom"
+            st.rerun()
+    with ca_t3:
+        if st.button("📂 Importar Extrato (CSV)", key="btn_home_ir_csv", use_container_width=True):
+            st.session_state["nav_menu_comercial"] = "📂 Importar CSV"
+            st.rerun()
+    with ca_t4:
+        if st.button("🪙 Painel & Gráficos", key="btn_home_ir_painel", use_container_width=True):
+            st.session_state["nav_menu_comercial"] = "🏠 Painel Principal"
+            st.rerun()
+
+elif "Painel Principal" in menu:
     import modules.painel as _m_painel
-    importlib.reload(_m_painel)
     _m_painel.render_painel_principal(user_id=user_id, nome_usuario=nome_usuario, manu_face_b64=manu_face_b64)
+
+elif "Scanner" in menu:
+    import modules.lancamentos as _m_lanc
+    _m_lanc.render_lancamentos(user_id=user_id, nome_usuario=nome_usuario, manu_face_b64=manu_face_b64, aba_foco="scanner")
+
+elif "Importar CSV" in menu:
+    import modules.lancamentos as _m_lanc
+    _m_lanc.render_lancamentos(user_id=user_id, nome_usuario=nome_usuario, manu_face_b64=manu_face_b64, aba_foco="csv")
 
 elif "Lançamentos" in menu:
     import modules.lancamentos as _m_lanc
-    importlib.reload(_m_lanc)
     _m_lanc.render_lancamentos(user_id=user_id, nome_usuario=nome_usuario, manu_face_b64=manu_face_b64)
 
 elif "Extrato" in menu:
     import modules.extrato as _m_ext
-    importlib.reload(_m_ext)
     _m_ext.render_extrato(user_id=user_id, nome_usuario=nome_usuario, manu_face_b64=manu_face_b64)
 
 elif "Fatura" in menu:
     import modules.faturas as _m_fat
-    importlib.reload(_m_fat)
     _m_fat.render_faturas(user_id=user_id, nome_usuario=nome_usuario, manu_face_b64=manu_face_b64)
 
 elif "Patrimônio" in menu:
     import modules.patrimonio as _m_pat
-    importlib.reload(_m_pat)
     _m_pat.render_patrimonio(user_id=user_id, nome_usuario=nome_usuario, manu_face_b64=manu_face_b64)
 
 elif "Sonhos" in menu:
     import modules.sonhos as _m_son
-    importlib.reload(_m_son)
     _m_son.render_sonhos(user_id=user_id, nome_usuario=nome_usuario, manu_face_b64=manu_face_b64)
 
 elif "Lembretes" in menu or "Anotações" in menu:
     import database as _db_lemb
-    importlib.reload(_db_lemb)
-    st.markdown("""
-    <div style="margin-bottom: 1.2rem; padding-bottom: 0.8rem; border-bottom: 1px solid rgba(212, 175, 55, 0.25);">
-        <h1 style="margin: 0; font-size: 2rem; font-weight: 800; background: linear-gradient(90deg, #F9FAFB, #FFDE7A); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            📝 Bloco de Anotações & Lembretes de Contas
-        </h1>
-        <p style="margin: 4px 0 0 0; color: #9CA3AF; font-size: 0.92rem;">
-            Anote suas despesas e datas de vencimento para nunca esquecer de pagar nenhuma conta • <b>Independente do Extrato e do Saldo</b>
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
+    render_cabecalho_pagina(
+        icone="📝",
+        titulo="Bloco de Anotações & Lembretes de Contas",
+        subtitulo="Anote suas despesas e datas de vencimento para nunca esquecer de pagar nenhuma conta • <b>Independente do Extrato e do Saldo</b>",
+        tag="AGENDA PESSOAL DE VENCIMENTOS",
+        cor_destaque="#34D399",
+    )
 
     st.markdown("""
     <div style="background: rgba(16, 185, 129, 0.10); border: 1px solid rgba(16, 185, 129, 0.35); border-left: 4px solid #10B981; border-radius: 10px; padding: 10px 16px; margin-bottom: 18px; font-size: 0.84rem; color: #E2EEF0;">
@@ -1578,16 +1816,13 @@ elif "Lembretes" in menu or "Anotações" in menu:
             st.rerun()
 
 elif "Guia" in menu:
-    st.markdown("""
-    <div style="margin-bottom: 1.2rem; padding-bottom: 0.8rem; border-bottom: 1px solid rgba(212, 175, 55, 0.25);">
-        <h1 style="margin: 0; font-size: 2rem; font-weight: 800; background: linear-gradient(90deg, #F9FAFB, #FFDE7A); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            📖 Guia Rápido: Como Utilizar o EconomyContY
-        </h1>
-        <p style="margin: 4px 0 0 0; color: #9CA3AF; font-size: 0.92rem;">
-            Resumo simplificado do passo a passo e da função de cada aba do aplicativo
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
+    render_cabecalho_pagina(
+        icone="📖",
+        titulo="Guia Rápido: Como Utilizar o EconomyContY",
+        subtitulo="Resumo simplificado do passo a passo e da função de cada aba do aplicativo",
+        tag="MANUAL INTERATIVO",
+        cor_destaque="#38BDF8",
+    )
 
     GUIA_ABAS_COMERCIAL = [
         (
@@ -1679,9 +1914,31 @@ elif "Guia" in menu:
                     st.rerun()
         st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
 
+    st.markdown("---")
+    st.html("""
+    <div style="background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(14, 54, 70, 0.88)); border: 1.5px solid rgba(52, 211, 153, 0.45); border-radius: 16px; padding: 18px 20px; margin-top: 6px;">
+        <div style="font-size: 1.08rem; font-weight: 800; color: #FFFFFF; margin-bottom: 8px;">
+            📱 Dica de Ouro: Instale o EconomyContY na Tela Inicial do Celular (Igual a App de Loja!)
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; font-size: 0.86rem; color: #DCEEF2; line-height: 1.5;">
+            <div style="background: rgba(6, 24, 32, 0.55); border-radius: 10px; padding: 12px 14px; border: 1px solid rgba(255,255,255,0.10);">
+                <b style="color: #FFDE7A;">🤖 No Android (Chrome):</b><br>
+                1. Toque nos <b>3 pontinhos (⋮)</b> no canto superior direito.<br>
+                2. Toque em <b>"Adicionar à tela inicial"</b> (ou "Instalar app").<br>
+                3. Confirme — pronto, o ícone fica direto na tela do seu celular!
+            </div>
+            <div style="background: rgba(6, 24, 32, 0.55); border-radius: 10px; padding: 12px 14px; border: 1px solid rgba(255,255,255,0.10);">
+                <b style="color: #FFDE7A;">🍎 No iPhone (Safari):</b><br>
+                1. Toque no ícone de <b>Compartilhar (⬆️)</b> na barra inferior.<br>
+                2. Role para baixo e toque em <b>"Adicionar à Tela de Início"</b>.<br>
+                3. Toque em <b>"Adicionar"</b> — e como o login permanece ativo, basta 1 toque para abrir!
+            </div>
+        </div>
+    </div>
+    """)
+
 elif "Planos" in menu or "Consultoria" in menu:
     import database as _db_planos
-    importlib.reload(_db_planos)
     cfg_p = _db_planos.obter_config_comercial()
     wpp_digits = "".join(c for c in cfg_p.get("whatsapp_comercial", "") if c.isdigit()) or "5562999999999"
 
@@ -1875,16 +2132,13 @@ elif "Planos" in menu or "Consultoria" in menu:
                                     st.rerun()
         st.stop()
 
-    st.markdown("""
-    <div style="margin-bottom: 1.0rem; padding-bottom: 0.8rem; border-bottom: 1px solid rgba(212, 175, 55, 0.25);">
-        <h1 style="margin: 0; font-size: 2.05rem; font-weight: 800; background: linear-gradient(90deg, #F9FAFB, #FFDE7A); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">
-            👑 Planos de Assinatura & Consultoria Financeira VIP
-        </h1>
-        <p style="margin: 4px 0 0 0; color: #CBD5E1; font-size: 0.94rem;">
-            Escolha entre usar o aplicativo no seu ritmo ou contar com o acompanhamento especializado da <b>Emanuela Freires</b> para organizar suas 3 Caixinhas e seu IRPF
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
+    render_cabecalho_pagina(
+        icone="👑",
+        titulo="Planos de Assinatura & Consultoria Financeira VIP",
+        subtitulo="Escolha entre usar o aplicativo no seu ritmo ou contar com o acompanhamento especializado da <b>Emanuela Freires</b> para organizar suas 3 Caixinhas e seu IRPF",
+        tag="ASSINATURA & MENTORIA EXCLUSIVA",
+        cor_destaque="#FFD86B",
+    )
 
     # Banner do status atual da assinatura do usuário
     _exp_txt = ""
@@ -2062,30 +2316,53 @@ elif "Planos" in menu or "Consultoria" in menu:
                 )
 
 elif "Minha Conta" in menu:
-    st.markdown("<h2 class='brand-title' style='margin-bottom: 5px;'>Minha Conta & Segurança</h2>", unsafe_allow_html=True)
-    st.markdown("<p style='color: #94A3B8; margin-bottom: 25px;'>Gerencie seus dados de acesso e preferências do aplicativo.</p>", unsafe_allow_html=True)
+    _eh_admin_cfg = eh_usuario_admin(user_id)
+    _st_ass_cfg = obter_status_assinatura_usuario(user_id)
+    render_cabecalho_pagina(
+        icone="⚙️",
+        titulo="Minha Conta & Segurança",
+        subtitulo="Gerencie seus dados de acesso, sua assinatura, privacidade LGPD e preferências do aplicativo",
+        tag="CONFIGURAÇÕES & PRIVACIDADE LGPD",
+        cor_destaque="#FFD86B",
+    )
     
     col_p1, col_p2 = st.columns(2)
     with col_p1:
+        _exp_cfg_html = (
+            f"<div style='color: #34D399; font-size: 0.82rem; margin-top: 4px;'>Validade: até {_st_ass_cfg['plano_expira_em']}</div>"
+            if _st_ass_cfg.get("plano_expira_em") else ""
+        )
         st.markdown(f"""
-            <div class='kpi-card' style='margin-bottom: 20px;'>
+            <div class='kpi-card' style='margin-bottom: 16px;'>
                 <div class='kpi-label'>Perfil do Usuário</div>
                 <div style='font-size: 1.2rem; font-weight: 700; color: #FFFFFF;'>{nome_usuario}</div>
                 <div style='color: #94A3B8; font-size: 0.85rem; margin-top: 4px;'>ID da Conta: #{user_id}</div>
-                <div style='color: #D4AF37; font-size: 0.85rem; margin-top: 4px;'>Plano Atual: {st.session_state.plano_usuario}</div>
+                <div style='color: #D4AF37; font-size: 0.85rem; margin-top: 4px;'>Plano Atual: {_st_ass_cfg.get('plano', st.session_state.plano_usuario)}</div>
+                {_exp_cfg_html}
             </div>
         """, unsafe_allow_html=True)
 
-        _st_db = db_engine.obter_status_banco()
-        if _st_db["tipo"] == "postgresql":
-            st.success(f"☁️ **Banco Permanente Ativo (PostgreSQL Nuvem):** `{_st_db['host']}` — senhas, termos e lançamentos salvos de forma definitiva.")
-        elif _st_db["em_nuvem_streamlit"]:
-            st.warning(
-                "⚠️ **Atenção (Modo Temporário na Nuvem):** O app está usando SQLite local sem `DATABASE_URL` nos Secrets do Streamlit Cloud. "
-                "Configure `DATABASE_URL` (Neon PostgreSQL) em *App Settings → Secrets* para que senhas, termos e lançamentos nunca se percam."
-            )
+        if _eh_admin_cfg:
+            _st_db = db_engine.obter_status_banco()
+            if _st_db["tipo"] == "postgresql":
+                st.success(f"☁️ **Banco Permanente Ativo (PostgreSQL Nuvem):** `{_st_db['host']}` — senhas, termos e lançamentos salvos de forma definitiva.")
+            elif _st_db["em_nuvem_streamlit"]:
+                st.warning(
+                    "⚠️ **Atenção (Modo Temporário na Nuvem):** O app está usando SQLite local sem `DATABASE_URL` nos Secrets do Streamlit Cloud. "
+                    "Configure `DATABASE_URL` (Neon PostgreSQL) em *App Settings → Secrets* para que senhas, termos e lançamentos nunca se percam."
+                )
+            else:
+                st.info("💻 **Banco Local Ativo (SQLite):** `financas_comercial.db` (ambiente local no computador).")
         else:
-            st.info("💻 **Banco Local Ativo (SQLite):** `financas_comercial.db` (ambiente local no computador).")
+            if st.button("👑 Gerenciar Meu Plano / Assinatura", key="btn_cfg_ir_planos", type="primary", use_container_width=True):
+                st.session_state["nav_menu_comercial"] = "👑 Planos & Consultoria"
+                st.rerun()
+
+        with st.expander("📱 Instalar EconomyContY na Tela Inicial do Celular", expanded=False):
+            st.markdown(
+                "- **Android (Chrome):** toque em **⋮** (canto superior direito) ➔ **Adicionar à tela inicial**.\n"
+                "- **iPhone (Safari):** toque em **Compartilhar (⬆️)** ➔ **Adicionar à Tela de Início**."
+            )
         
         st.markdown("#### 🤖 Inteligência Artificial (Visão de Cupom)")
         with st.expander("Configurar Chave Google Gemini API (Opcional)", expanded=False):
@@ -2112,7 +2389,25 @@ elif "Minha Conta" in menu:
                     else:
                         st.error(msg)
 
+        st.markdown("#### 🛡️ Segurança de Dados (LGPD)")
+        st.markdown("""
+            <div style='background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 10px; padding: 12px 16px; margin-bottom: 10px; font-size: 0.84rem; color: #E2EEF0;'>
+                ✅ <b>Proteção LGPD Ativa:</b> Seus dados são isolados por <code>user_id</code>, trafegam com criptografia SSL e sua senha é protegida por <code>SHA-256 + Salt</code>.
+            </div>
+        """, unsafe_allow_html=True)
+        with st.expander("📜 Visualizar Termo Completo de Uso & Privacidade (LGPD)", expanded=False):
+            st.markdown(TERMO_ACEITE_LGPD_TEXTO)
+
+    # 🔒 BLINDAGEM DE SEGURANÇA (LGPD): Painéis administrativos exclusivos para a administradora
+    if not _eh_admin_cfg:
+        st.stop()
+
     st.markdown("---")
+    st.html("""
+    <div style="background: linear-gradient(90deg, rgba(212, 175, 55, 0.22), rgba(14, 54, 70, 0.85)); border: 1.5px solid #FFD86B; border-radius: 12px; padding: 10px 16px; margin-bottom: 12px; font-size: 0.90rem; color: #FFF8E1; font-weight: 800;">
+        🔐 Área Administrativa Exclusiva (Visível somente para Emanuela Freires)
+    </div>
+    """)
     st.markdown("#### 👑 Configuração Comercial da Vitrine de Planos (Kiwify / Hotmart / Asaas / WhatsApp)")
     st.caption("Configure abaixo os preços exibidos na aba **👑 Planos & Consultoria VIP** e cole os links do seu checkout (Kiwify, Hotmart, Asaas ou Mercado Pago). Se deixar o link em branco, o botão do plano abrirá automaticamente uma conversa no seu WhatsApp Comercial já com a mensagem preenchida!")
 
