@@ -1015,9 +1015,25 @@ def init_anotacoes_db(force: bool = False):
             observacao TEXT DEFAULT '',
             status_lembrete TEXT DEFAULT 'Pendente',
             recorrente_mensal INTEGER DEFAULT 0,
-            criado_em TEXT
+            criado_em TEXT,
+            mes_ref TEXT DEFAULT ''
         )
     ''')
+    try:
+        cursor.execute("PRAGMA table_info(anotacoes_vencimentos)")
+        cols_anot = [r[1] for r in cursor.fetchall()]
+        if "mes_ref" not in cols_anot:
+            cursor.execute("ALTER TABLE anotacoes_vencimentos ADD COLUMN mes_ref TEXT DEFAULT ''")
+    except Exception:
+        pass
+    try:
+        mes_atual_mig = datetime.now().strftime("%Y-%m")
+        cursor.execute(
+            "UPDATE anotacoes_vencimentos SET mes_ref = CASE WHEN LENGTH(data_vencimento) >= 7 AND SUBSTR(data_vencimento, 5, 1) = '-' THEN SUBSTR(data_vencimento, 1, 7) ELSE ? END WHERE mes_ref IS NULL OR TRIM(mes_ref) = ''",
+            (mes_atual_mig,),
+        )
+    except Exception:
+        pass
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS bloco_notas_livre (
             user_id INTEGER PRIMARY KEY,
@@ -1107,28 +1123,48 @@ def salvar_config_comercial(novos_dados: dict):
     _CFG_COMERCIAL_CACHE["ts"] = 0.0
 
 
-def listar_anotacoes_vencimentos(user_id=1):
+def _extrair_dia_anotacao_db(val_raw, padrao=10) -> int:
+    try:
+        s = str(val_raw or "").strip()
+        if s.isdigit():
+            return max(1, min(31, int(s)))
+        if "-" in s or "/" in s:
+            return max(1, min(31, int(pd.to_datetime(s).day)))
+        return max(1, min(31, int(float(s))))
+    except Exception:
+        return padrao
+
+
+def listar_anotacoes_vencimentos(user_id=1, mes_ref=None):
     init_anotacoes_db()
     conn = db_connect(DB_NAME)
-    df = read_sql_df(
-        "SELECT * FROM anotacoes_vencimentos WHERE user_id = ? ORDER BY CASE WHEN status_lembrete = 'Pendente' THEN 0 ELSE 1 END, data_vencimento ASC, id DESC",
-        conn,
-        params=[user_id]
-    )
+    if mes_ref:
+        df = read_sql_df(
+            "SELECT * FROM anotacoes_vencimentos WHERE user_id = ? AND mes_ref = ? ORDER BY CASE WHEN status_lembrete = 'Pendente' THEN 0 ELSE 1 END, data_vencimento ASC, id DESC",
+            conn,
+            params=[int(user_id), str(mes_ref).strip()]
+        )
+    else:
+        df = read_sql_df(
+            "SELECT * FROM anotacoes_vencimentos WHERE user_id = ? ORDER BY CASE WHEN status_lembrete = 'Pendente' THEN 0 ELSE 1 END, data_vencimento ASC, id DESC",
+            conn,
+            params=[int(user_id)]
+        )
     conn.close()
     return df
 
 
-def adicionar_anotacao_vencimento(user_id, descricao, data_vencimento, valor_estimado=0.0, observacao="", recorrente_mensal=0):
+def adicionar_anotacao_vencimento(user_id, descricao, data_vencimento, valor_estimado=0.0, observacao="", recorrente_mensal=0, mes_ref=None):
     init_anotacoes_db()
     conn = db_connect(DB_NAME)
     cursor = conn.cursor()
     agora_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    mes_final = str(mes_ref).strip() if mes_ref else datetime.now().strftime("%Y-%m")
     cursor.execute('''
         INSERT INTO anotacoes_vencimentos (
-            user_id, descricao, data_vencimento, valor_estimado, observacao, status_lembrete, recorrente_mensal, criado_em
-        ) VALUES (?, ?, ?, ?, ?, 'Pendente', ?, ?)
-    ''', (int(user_id), str(descricao).strip(), str(data_vencimento), float(valor_estimado or 0.0), str(observacao or "").strip(), int(recorrente_mensal), agora_str))
+            user_id, descricao, data_vencimento, valor_estimado, observacao, status_lembrete, recorrente_mensal, criado_em, mes_ref
+        ) VALUES (?, ?, ?, ?, ?, 'Pendente', ?, ?, ?)
+    ''', (int(user_id), str(descricao).strip(), str(data_vencimento), float(valor_estimado or 0.0), str(observacao or "").strip(), int(recorrente_mensal), agora_str, mes_final))
     conn.commit()
     conn.close()
 
@@ -1162,6 +1198,120 @@ def excluir_anotacao_vencimento(user_id, id_anotacao):
     cursor.execute("DELETE FROM anotacoes_vencimentos WHERE id = ? AND user_id = ?", (int(id_anotacao), int(user_id)))
     conn.commit()
     conn.close()
+
+
+def excluir_anotacoes_lote(user_id, lista_ids):
+    if not lista_ids:
+        return 0
+    init_anotacoes_db()
+    conn = db_connect(DB_NAME)
+    cursor = conn.cursor()
+    removidos = 0
+    for id_a in lista_ids:
+        cursor.execute("DELETE FROM anotacoes_vencimentos WHERE id = ? AND user_id = ?", (int(id_a), int(user_id)))
+        removidos += 1
+    conn.commit()
+    conn.close()
+    return removidos
+
+
+def copiar_recorrentes_para_mes(user_id, mes_ref_alvo: str, apenas_se_vazio: bool = False) -> int:
+    """
+    Replica as contas marcadas como Mensal (recorrente_mensal=1) do último mês anterior
+    para o mes_ref_alvo como 'Pendente', preservando 100% do histórico do mês anterior.
+    """
+    init_anotacoes_db()
+    mes_alvo = str(mes_ref_alvo).strip()
+    conn = db_connect(DB_NAME)
+    cursor = conn.cursor()
+
+    cursor.execute(
+        "SELECT LOWER(TRIM(descricao)), TRIM(data_vencimento) FROM anotacoes_vencimentos WHERE user_id = ? AND mes_ref = ?",
+        (int(user_id), mes_alvo),
+    )
+    existentes = cursor.fetchall()
+    if apenas_se_vazio and len(existentes) > 0:
+        conn.close()
+        return 0
+
+    chaves_existentes = {(str(r[0]), str(r[1])) for r in existentes}
+    cursor.execute(
+        "SELECT MAX(mes_ref) FROM anotacoes_vencimentos WHERE user_id = ? AND mes_ref < ? AND recorrente_mensal = 1",
+        (int(user_id), mes_alvo),
+    )
+    row_ult = cursor.fetchone()
+    mes_origem = row_ult[0] if row_ult and row_ult[0] else None
+    if not mes_origem:
+        conn.close()
+        return 0
+
+    cursor.execute(
+        '''
+        SELECT descricao, data_vencimento, valor_estimado, observacao
+        FROM anotacoes_vencimentos
+        WHERE user_id = ? AND mes_ref = ? AND recorrente_mensal = 1
+        ''',
+        (int(user_id), mes_origem),
+    )
+    origens = cursor.fetchall()
+    agora_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    copiados = 0
+    for desc, dt_v, val_e, obs in origens:
+        chave = (str(desc or "").strip().lower(), str(dt_v or "").strip())
+        if chave in chaves_existentes:
+            continue
+        cursor.execute(
+            '''
+            INSERT INTO anotacoes_vencimentos (
+                user_id, descricao, data_vencimento, valor_estimado, observacao, status_lembrete, recorrente_mensal, criado_em, mes_ref
+            ) VALUES (?, ?, ?, ?, ?, 'Pendente', 1, ?, ?)
+            ''',
+            (int(user_id), str(desc).strip(), str(dt_v).strip(), float(val_e or 0.0), str(obs or "").strip(), agora_str, mes_alvo),
+        )
+        chaves_existentes.add(chave)
+        copiados += 1
+    conn.commit()
+    conn.close()
+    return copiados
+
+
+def obter_contas_vencendo_hoje(user_id, data_ref=None) -> dict:
+    """
+    Retorna contas pendentes do mês atual que vencem HOJE (e atrasadas),
+    replicando automaticamente contas fixas mensais quando o mês virar.
+    """
+    import calendar as _cal_anot
+    hoje = data_ref or date.today()
+    mes_ref_hoje = hoje.strftime("%Y-%m")
+    copiar_recorrentes_para_mes(user_id, mes_ref_hoje, apenas_se_vazio=True)
+
+    df_hoje = listar_anotacoes_vencimentos(user_id, mes_ref=mes_ref_hoje)
+    ult_dia_mes = _cal_anot.monthrange(hoje.year, hoje.month)[1]
+    vence_hoje = []
+    atrasadas = []
+    if not df_hoje.empty:
+        for _, r in df_hoje.iterrows():
+            if str(r.get("status_lembrete", "Pendente")) != "Pendente":
+                continue
+            dia_v = _extrair_dia_anotacao_db(r.get("data_vencimento"), hoje.day)
+            dia_efetivo = min(dia_v, ult_dia_mes)
+            item = {
+                "id": int(r["id"]),
+                "descricao": str(r["descricao"]),
+                "dia": dia_v,
+                "valor": float(r.get("valor_estimado") or 0.0),
+                "observacao": str(r.get("observacao") or ""),
+            }
+            if dia_efetivo == hoje.day:
+                vence_hoje.append(item)
+            elif dia_efetivo < hoje.day:
+                atrasadas.append(item)
+    return {
+        "vence_hoje": vence_hoje,
+        "atrasadas": atrasadas,
+        "mes_ref": mes_ref_hoje,
+        "data_br": hoje.strftime("%d/%m/%Y"),
+    }
 
 
 def obter_bloco_notas_livre(user_id=1):
@@ -1236,7 +1386,7 @@ def obter_saldo_rapido_sidebar(user_id: int, ano: int = 2026) -> float:
                      AND LOWER(COALESCE(conta, '')) NOT LIKE '%cartao%'
                 THEN valor ELSE 0 END), 0.0),
             COALESCE(SUM(CASE
-                WHEN tipo = 'Receita'
+                WHEN tipo IN ('Receita', 'Outras Receitas')
                      AND (LOWER(COALESCE(conta, '')) LIKE '%cartão%' OR LOWER(COALESCE(conta, '')) LIKE '%cartao%')
                 THEN valor ELSE 0 END), 0.0),
             COALESCE(SUM(CASE
@@ -1305,7 +1455,7 @@ def obter_resumo_termometro_503020(user_id: int, ano: int, mes: int | None = Non
             COALESCE(SUM(CASE WHEN tipo = 'Despesa' AND categoria = 'Investimento (20%)' THEN valor ELSE 0 END), 0.0),
             COALESCE(SUM(CASE WHEN tipo = 'Despesa' AND COALESCE(categoria, '') != ? THEN valor ELSE 0 END), 0.0),
             COALESCE(SUM(CASE
-                WHEN tipo = 'Receita'
+                WHEN tipo IN ('Receita', 'Outras Receitas')
                      AND (LOWER(COALESCE(conta, '')) LIKE '%cartão%' OR LOWER(COALESCE(conta, '')) LIKE '%cartao%')
                 THEN valor ELSE 0 END), 0.0),
             COALESCE(SUM(CASE

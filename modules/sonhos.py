@@ -58,7 +58,7 @@ def render_sonhos(user_id, nome_usuario="", manu_face_b64=""):
     from ui_components import render_cabecalho_pagina
     render_cabecalho_pagina(
         icone="🎯",
-        titulo="Sonhos & Caixinhas (Planejamento Futuro)",
+        titulo="Planejando o Futuro",
         subtitulo="Crie metas como <b>Comprar uma TV Nova, Trocar de Carro ou Comprar uma Casa</b>, vincule cada sonho a uma Caixinha no Patrimônio e veja quanto falta a cada aporte",
         tag="METAS & REALIZAÇÕES",
         cor_destaque="#FFD86B",

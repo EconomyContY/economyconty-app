@@ -15,6 +15,8 @@ from ui_components import (
     instalar_tema_graficos_3d,
     render_termometro_3_caixinhas,
     render_alertas_termometro_503020,
+    render_aviso_contas_vencendo_hoje,
+    render_prompt_incluir_lembrete_nos_lancamentos,
 )
 
 @st.cache_data(show_spinner=False)
@@ -1164,103 +1166,147 @@ with st.sidebar:
     </div>
     """, unsafe_allow_html=True)
     
-    # --- BOTÃO + LANÇAMENTO RÁPIDO EM 1 CLIQUE (INSPIRADO NO '+' DOURADO DA REFERÊNCIA) ---
-    with st.popover("➕ Lançamento Rápido", use_container_width=True):
-        st.markdown("<p style='font-size:0.85rem; font-weight:800; color:#FFDE7A; margin-bottom:4px;'>⚡ Registro Instantâneo (1 Clique)</p>", unsafe_allow_html=True)
-        q_tipo = st.radio("Natureza:", ["Despesa", "Receita"], horizontal=True, key="quick_tipo_sb")
-        opcoes_q_sub = SUBCATEGORIAS_DESPESAS if q_tipo == "Despesa" else SUBCATEGORIAS_RECEITAS
-        q_sub = st.selectbox("Categoria com Ícone:", opcoes_q_sub, key="quick_sub_sb")
-        q_sonho_id = None
-        if q_tipo == "Despesa" and "Patrimônio" in q_sub:
-            df_sonhos_sb = listar_sonhos(user_id)
-            if not df_sonhos_sb.empty:
-                opcoes_sonhos_sb = {"Não vincular a Caixinha": None}
-                for _, rs in df_sonhos_sb.iterrows():
-                    opcoes_sonhos_sb[f"🎯 {rs['titulo']} (Falta {max(100.0 - (float(rs['valor_atual'])/max(float(rs['valor_alvo']),0.01)*100.0), 0.0):.1f}%)"] = int(rs['id'])
-                escolha_sb = st.selectbox("🎯 Destinar para qual Caixinha / Sonho?", list(opcoes_sonhos_sb.keys()), key="quick_sonho_sb")
-                q_sonho_id = opcoes_sonhos_sb[escolha_sb]
-        q_desc = st.text_input("Descrição:", placeholder="Ex: Almoço, Uber, Supermercado...", key="quick_desc_sb")
-        q_col1, q_col2 = st.columns(2)
-        with q_col1:
-            q_val = st.number_input("Valor (R$):", min_value=0.0, step=10.0, format="%.2f", key="quick_val_sb")
-        with q_col2:
-            q_banco = st.text_input("Conta/Banco:", value="Itaú", key="quick_banco_sb")
-        q_col3, q_col4 = st.columns(2)
-        with q_col3:
-            q_data = st.date_input("Data:", value=date.today(), key="quick_data_sb")
-        with q_col4:
-            q_status = st.selectbox("Status:", ["Pago", "Pendente"], index=0, key="quick_status_sb")
-        
-        if st.button("💾 Salvar Agora", type="primary", use_container_width=True, key="btn_quick_save_sb"):
-            if q_val <= 0:
-                st.warning("Informe um valor maior que R$ 0,00.")
-            else:
-                import uuid
-                desc_final_q = q_desc.strip() if q_desc.strip() else q_sub.split(" ", 1)[-1]
-                cat_503020_q = MAPA_SUBCATEGORIA_503020.get(q_sub, "Desejo (30%)" if q_tipo == "Despesa" else "Renda (Não se aplica)")
-                ded_q = 1 if q_sub in ["💊 Saúde & Farmácia", "🎓 Educação & Cursos"] else 0
-                dt_q_str = q_data.strftime("%Y-%m-%d")
-                adicionar_lancamento(
-                    user_id=user_id,
-                    tipo=q_tipo,
-                    descricao=desc_final_q,
-                    valor=q_val,
-                    data_vencimento=dt_q_str,
-                    categoria=cat_503020_q,
-                    subcategoria=q_sub,
-                    conta=q_banco.strip() or "Itaú",
-                    status=q_status,
-                    protocolo=f"FAST-{str(uuid.uuid4())[:6].upper()}",
-                    data_pagamento=dt_q_str,
-                    tributavel=0,
-                    dedutivel=ded_q,
-                    origem="Lançamento Rápido"
-                )
-                if q_sonho_id is not None:
-                    info_ap = aportar_sonho(user_id, q_sonho_id, q_val, registrar_lancamento=False, banco=q_banco.strip() or "Itaú", data_aporte=dt_q_str)
-                    if info_ap:
-                        st.session_state["alerta_aporte_sonho"] = info_ap
-                        st.toast(
-                            f"🎯 Aplicação na Caixinha '{info_ap['titulo']}'! "
-                            f"Você já atingiu {info_ap['pct_atingido']:.1f}% — Falta apenas {info_ap['pct_falta']:.1f}% (R$ {info_ap['valor_falta']:,.2f}) para realizar seu sonho!"
-                        )
-                else:
-                    st.toast(f"✅ {q_sub}: R$ {q_val:,.2f} salvo com sucesso!")
-                st.rerun()
+    st.markdown("<div style='height: 4px;'></div>", unsafe_allow_html=True)
 
-    st.markdown("<div style='height: 6px;'></div>", unsafe_allow_html=True)
-
-    # --- LISTA DE MENU EM 1 TOQUE (ESTILO DRAWER NATIVO DA REFERÊNCIA) ---
-    ITENS_MENU_DRAWER = [
-        ("🌡️  Termômetro 50/30/20", "🌡️ Termômetro 50/30/20"),
-        ("✍️  Lançamentos & 3 Caixinhas", "✍️ Lançamentos"),
-        ("📸  Scanner de Cupom (IA)", "📸 Scanner de Cupom"),
-        ("📂  Importar Extrato (CSV)", "📂 Importar CSV"),
-        ("🪙  Painel & Gráficos", "🏠 Painel Principal"),
-        ("💰  Contas & Extrato", "📊 Extrato e Alertas"),
-        ("📝  Lembretes & Anotações", "📝 Lembretes & Anotações"),
-        ("🔄  Pagamentos & Faturas", "💳 Faturas de Cartão"),
-        ("📊  Meu Patrimônio", "💼 Meu Patrimônio"),
-        ("🎯  Sonhos & Caixinhas", "🎯 Sonhos & Caixinhas"),
-        ("👑  Planos & Consultoria VIP", "👑 Planos & Consultoria"),
-        ("📖  Guia: Como Usar o App", "📖 Guia de Como Usar"),
-        ("⚙️  Configurações", "⚙️ Minha Conta"),
+    # --- MENU EM BLOCOS COLORIDOS HARMÔNICOS (PALETA EXECUTIVA ECONOMYCONTY) ---
+    BLOCOS_MENU_COM = [
+        {
+            "id": "guia",
+            "titulo": "PRIMEIROS PASSOS",
+            "cor": "#38BDF8",
+            "bg_bloco": "rgba(56, 189, 248, 0.09)",
+            "borda_bloco": "rgba(56, 189, 248, 0.32)",
+            "bg_btn": "rgba(12, 44, 62, 0.62)",
+            "bg_ativo": "rgba(56, 189, 248, 0.28)",
+            "itens": [
+                ("📖  Guia: Como Usar o App", "📖 Guia de Como Usar"),
+            ],
+        },
+        {
+            "id": "metas",
+            "titulo": "ORGANIZAÇÃO & METAS",
+            "cor": "#C084FC",
+            "bg_bloco": "rgba(168, 85, 247, 0.10)",
+            "borda_bloco": "rgba(192, 132, 252, 0.34)",
+            "bg_btn": "rgba(38, 22, 58, 0.58)",
+            "bg_ativo": "rgba(168, 85, 247, 0.30)",
+            "itens": [
+                ("📝  Lembretes & Anotações", "📝 Lembretes & Anotações"),
+                ("🎯  Planejando o Futuro", "🎯 Sonhos & Caixinhas"),
+            ],
+        },
+        {
+            "id": "dia",
+            "titulo": "DIA A DIA FINANCEIRO",
+            "cor": "#34D399",
+            "bg_bloco": "rgba(16, 185, 129, 0.10)",
+            "borda_bloco": "rgba(52, 211, 153, 0.34)",
+            "bg_btn": "rgba(9, 44, 38, 0.62)",
+            "bg_ativo": "rgba(16, 185, 129, 0.28)",
+            "itens": [
+                ("✍️  Lançamentos", "✍️ Lançamentos"),
+                ("📸  Scanner de Cupom (IA)", "📸 Scanner de Cupom"),
+                ("✏️  Editar Lançamentos", "📊 Extrato e Alertas"),
+                ("📂  Importar Extrato Bancário", "📂 Importar CSV"),
+                ("💳  Controle Cartão de Crédito", "💳 Faturas de Cartão"),
+            ],
+        },
+        {
+            "id": "visao",
+            "titulo": "VISÃO & PATRIMÔNIO",
+            "cor": "#F0C75E",
+            "bg_bloco": "rgba(212, 175, 55, 0.11)",
+            "borda_bloco": "rgba(240, 199, 94, 0.38)",
+            "bg_btn": "rgba(44, 38, 16, 0.56)",
+            "bg_ativo": "rgba(212, 175, 55, 0.30)",
+            "itens": [
+                ("🌡️  Termômetro 50/30/20", "🌡️ Termômetro 50/30/20"),
+                ("🪙  Painel & Gráficos", "🏠 Painel Principal"),
+                ("📊  Meu Patrimônio", "💼 Meu Patrimônio"),
+            ],
+        },
+        {
+            "id": "conta",
+            "titulo": "CONTA & PLANOS",
+            "cor": "#F472B6",
+            "bg_bloco": "rgba(190, 60, 120, 0.11)",
+            "borda_bloco": "rgba(244, 114, 182, 0.34)",
+            "bg_btn": "rgba(54, 18, 38, 0.58)",
+            "bg_ativo": "rgba(219, 39, 119, 0.28)",
+            "itens": [
+                ("👑  Planos & Consultoria VIP", "👑 Planos & Consultoria"),
+                ("⚙️  Configurações", "⚙️ Minha Conta"),
+            ],
+        },
     ]
 
+    _css_blocos_com = ["<style>"]
+    for _bl in BLOCOS_MENU_COM:
+        _k = f"bloco_menu_com_{_bl['id']}"
+        _css_blocos_com.append(f"""
+        section[data-testid="stSidebar"] .st-key-{_k} {{
+            background: {_bl['bg_bloco']} !important;
+            border: 1px solid {_bl['borda_bloco']} !important;
+            border-left: 4px solid {_bl['cor']} !important;
+            border-radius: 13px !important;
+            padding: 8px 8px 6px 8px !important;
+            margin-bottom: 10px !important;
+            gap: 4px !important;
+        }}
+        section[data-testid="stSidebar"] .st-key-{_k} .stButton > button[kind="secondary"] {{
+            background: {_bl['bg_btn']} !important;
+            border: 1px solid rgba(255, 255, 255, 0.08) !important;
+            border-left: 3px solid {_bl['cor']} !important;
+            border-radius: 9px !important;
+            padding: 8px 12px !important;
+            margin: 1px 0 !important;
+        }}
+        section[data-testid="stSidebar"] .st-key-{_k} .stButton > button[kind="secondary"]:hover {{
+            background: {_bl['bg_ativo']} !important;
+            border-color: {_bl['cor']} !important;
+            transform: translateX(2px) !important;
+        }}
+        section[data-testid="stSidebar"] .st-key-{_k} .stButton > button[kind="primary"] {{
+            background: {_bl['bg_ativo']} !important;
+            border: 1.5px solid {_bl['cor']} !important;
+            border-left: 5px solid {_bl['cor']} !important;
+            border-radius: 9px !important;
+            padding: 8px 12px !important;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28) !important;
+        }}
+        section[data-testid="stSidebar"] .st-key-{_k} .stButton > button[kind="primary"] p {{
+            color: #FFFFFF !important;
+            font-weight: 800 !important;
+        }}
+        """)
+    _css_blocos_com.append("</style>")
+    st.html("".join(_css_blocos_com))
+
     menu_atual = st.session_state.get("nav_menu_comercial", "🌡️ Termômetro 50/30/20")
-    for rotulo_visivel, chave_destino in ITENS_MENU_DRAWER:
-        ativo = (menu_atual == chave_destino)
-        if st.button(
-            rotulo_visivel,
-            key=f"btn_nav_sb_{chave_destino}",
-            use_container_width=True,
-            type="primary" if ativo else "secondary"
-        ):
-            st.session_state["nav_menu_comercial"] = chave_destino
-            if chave_destino == "✍️ Lançamentos":
-                st.session_state["cx_modo_formulario"] = False
-            st.session_state["_acao_sidebar_com"] = ("recolher", int(datetime.now().timestamp() * 1_000_000))
-            st.rerun()
+    for _bl in BLOCOS_MENU_COM:
+        with st.container(key=f"bloco_menu_com_{_bl['id']}"):
+            st.html(
+                f'<div class="notranslate" translate="no" style="font-size: 0.68rem; font-weight: 800; '
+                f'letter-spacing: 1.1px; color: {_bl["cor"]}; text-transform: uppercase; '
+                f'padding: 1px 4px 3px 4px; display: flex; align-items: center; gap: 6px;">'
+                f'<span style="width: 7px; height: 7px; border-radius: 50%; background: {_bl["cor"]}; display: inline-block;"></span>'
+                f'{_bl["titulo"]}</div>'
+            )
+            for rotulo_visivel, chave_destino in _bl["itens"]:
+                ativo = (menu_atual == chave_destino)
+                if st.button(
+                    rotulo_visivel,
+                    key=f"btn_nav_sb_{chave_destino}",
+                    use_container_width=True,
+                    type="primary" if ativo else "secondary"
+                ):
+                    st.session_state["nav_menu_comercial"] = chave_destino
+                    if chave_destino == "✍️ Lançamentos":
+                        st.session_state["cx_modo_formulario"] = False
+                        st.session_state["cx_aba_natureza"] = "RENDA"
+                        st.session_state["cx_caixinha_aberta"] = None
+                    st.session_state["_acao_sidebar_com"] = ("recolher", int(datetime.now().timestamp() * 1_000_000))
+                    st.rerun()
 
     st.markdown("<div style='margin: 8px 0; border-top: 1px solid rgba(255,255,255,0.12);'></div>", unsafe_allow_html=True)
 
@@ -1476,6 +1522,54 @@ if st.session_state.get("alerta_aporte_sonho"):
         )
 
 # ------------------------------------------------------------------------------
+# AVISO AUTOMÁTICO DE CONTAS VENCENDO HOJE + PERGUNTA DE INCLUSÃO NOS LANÇAMENTOS
+# ------------------------------------------------------------------------------
+def _enfileirar_lembrete_pago_com(id_a, desc_a, val_a, obs_a=""):
+    fila = list(st.session_state.get("_lemb_recem_pagos_com") or [])
+    if not any(int(x.get("id", -1)) == int(id_a) for x in fila):
+        fila.append({"id": int(id_a), "descricao": str(desc_a), "valor": float(val_a or 0.0), "observacao": str(obs_a or "")})
+        st.session_state["_lemb_recem_pagos_com"] = fila
+
+try:
+    _info_contas_hoje_com = database.obter_contas_vencendo_hoje(user_id)
+    def _baixa_hoje_com(it_h):
+        database.atualizar_status_anotacao(user_id, int(it_h["id"]), "Pago")
+        _enfileirar_lembrete_pago_com(it_h["id"], it_h["descricao"], it_h.get("valor", 0.0), it_h.get("observacao", ""))
+    render_aviso_contas_vencendo_hoje(
+        info_hoje=_info_contas_hoje_com,
+        nav_state_key="nav_menu_comercial",
+        menu_atual=menu,
+        key_prefix=f"aviso_hoje_com_{user_id}",
+        on_dar_baixa_todas=_baixa_hoje_com,
+    )
+except Exception:
+    pass
+
+render_prompt_incluir_lembrete_nos_lancamentos(
+    queue_key="_lemb_recem_pagos_com",
+    subcategorias_despesas=SUBCATEGORIAS_DESPESAS,
+    mapa_503020=MAPA_SUBCATEGORIA_503020,
+    fn_inferir_subcat=inferir_subcategoria_icone,
+    fn_salvar_lancamento=lambda descricao, valor, data_iso, categoria_503020, subcategoria, banco, protocolo, dedutivel: adicionar_lancamento(
+        user_id=user_id,
+        tipo="Despesa",
+        descricao=descricao,
+        valor=valor,
+        data_vencimento=data_iso,
+        categoria=categoria_503020,
+        subcategoria=subcategoria,
+        conta=banco,
+        status="Pago",
+        dedutivel=dedutivel,
+        tributavel=0,
+        origem="Lembretes",
+        protocolo=protocolo,
+        data_pagamento=data_iso,
+    ),
+    key_prefix=f"promp_lemb_com_{user_id}",
+)
+
+# ------------------------------------------------------------------------------
 # ROTEAMENTO EXECUTIVO MULTI-TENANT (ECONOMYCONTY COMERCIAL)
 # ------------------------------------------------------------------------------
 if "Termômetro" in menu:
@@ -1536,6 +1630,26 @@ if "Termômetro" in menu:
         key_prefix="termo_com",
     )
 
+    def _revisar_caixinha_termometro_com(cat_503020_alvo: str):
+        if _mes_int_t is None:
+            dt_ini_t = date(int(_ano_sel_t), 1, 1)
+            dt_fim_t = date(int(_ano_sel_t), 12, 31)
+        else:
+            dt_ini_t = date(int(_ano_sel_t), int(_mes_int_t), 1)
+            dt_fim_t = (pd.Timestamp(int(_ano_sel_t), int(_mes_int_t), 1) + pd.offsets.MonthEnd(1)).date()
+        st.session_state["filtro_extrato_base"] = "Data do Pagamento"
+        st.session_state["filtro_extrato_preset"] = "Personalizado (Calendário)"
+        st.session_state["filtro_extrato_custom_range"] = (dt_ini_t, dt_fim_t)
+        st.session_state["filtro_extrato_status"] = "Todos"
+        st.session_state["filtro_extrato_tipo"] = "Despesa"
+        st.session_state["filtro_extrato_subcat"] = "Todas as Categorias"
+        st.session_state["filtro_extrato_banco"] = "Todos"
+        st.session_state["filtro_extrato_busca"] = cat_503020_alvo
+        st.session_state["modo_tabela_extrato"] = "✏️ Tabela Editável (Reclassificar Categorias)"
+        st.session_state["atalho_grafico_ativo"] = f"Termômetro: {cat_503020_alvo} ({_periodo_rot_t})"
+        st.session_state["nav_menu_comercial"] = "📊 Extrato e Alertas"
+        st.rerun()
+
     _logo_termo_b64 = _ler_imagem_b64_cache("logo_economyconty.jpg")
     render_termometro_3_caixinhas(
         necessidades=_res_termo["necessidades"],
@@ -1546,6 +1660,8 @@ if "Termômetro" in menu:
         logo_b64=_logo_termo_b64,
         renda_referencia=_renda_ref_t,
         mostrar_cabecalho_marca=True,
+        on_revisar_categoria=_revisar_caixinha_termometro_com,
+        key_prefix="ec_th_com",
     )
 
     if _mes_int_t is not None and _res_termo["total_despesas"] <= 0:
@@ -1558,8 +1674,9 @@ if "Termômetro" in menu:
     st.markdown("<div style='height:4px;'></div>", unsafe_allow_html=True)
     ca_t1, ca_t2, ca_t3, ca_t4 = st.columns(4)
     with ca_t1:
-        if st.button("✍️ Lançar nas 3 Caixinhas", key="btn_home_ir_lanc", type="primary", use_container_width=True):
+        if st.button("✍️ Lançamentos", key="btn_home_ir_lanc", type="primary", use_container_width=True):
             st.session_state["cx_modo_formulario"] = False
+            st.session_state["cx_aba_natureza"] = "RENDA"
             st.session_state["nav_menu_comercial"] = "✍️ Lançamentos"
             st.rerun()
     with ca_t2:
@@ -1567,7 +1684,7 @@ if "Termômetro" in menu:
             st.session_state["nav_menu_comercial"] = "📸 Scanner de Cupom"
             st.rerun()
     with ca_t3:
-        if st.button("📂 Importar Extrato (CSV)", key="btn_home_ir_csv", use_container_width=True):
+        if st.button("📂 Importar Extrato Bancário", key="btn_home_ir_csv", use_container_width=True):
             st.session_state["nav_menu_comercial"] = "📂 Importar CSV"
             st.rerun()
     with ca_t4:
@@ -1634,8 +1751,85 @@ elif "Lembretes" in menu or "Anotações" in menu:
         except Exception:
             return padrao
 
-    df_anot_c = _db_lemb.listar_anotacoes_vencimentos(user_id)
-    hoje_dia_c = date.today().day
+    # --- DIRECIONADOR DE MÊS / COMPETÊNCIA (PRESERVA HISTÓRICO MÊS A MÊS) ---
+    _nomes_mes_lc = {
+        1: "Janeiro", 2: "Fevereiro", 3: "Março", 4: "Abril",
+        5: "Maio", 6: "Junho", 7: "Julho", 8: "Agosto",
+        9: "Setembro", 10: "Outubro", 11: "Novembro", 12: "Dezembro",
+    }
+    _hoje_dt_c = date.today()
+    hoje_dia_c = _hoje_dt_c.day
+    if "lemb_com_mes" not in st.session_state:
+        st.session_state["lemb_com_mes"] = _hoje_dt_c.month
+    if "lemb_com_ano" not in st.session_state:
+        st.session_state["lemb_com_ano"] = _hoje_dt_c.year
+
+    def _lemb_com_ir_anterior():
+        _m_cur, _a_cur = int(st.session_state["lemb_com_mes"]), int(st.session_state["lemb_com_ano"])
+        if _m_cur == 1:
+            st.session_state["lemb_com_mes"], st.session_state["lemb_com_ano"] = 12, max(2024, _a_cur - 1)
+        else:
+            st.session_state["lemb_com_mes"] = _m_cur - 1
+
+    def _lemb_com_ir_proximo():
+        _m_cur, _a_cur = int(st.session_state["lemb_com_mes"]), int(st.session_state["lemb_com_ano"])
+        if _m_cur == 12:
+            st.session_state["lemb_com_mes"], st.session_state["lemb_com_ano"] = 1, _a_cur + 1
+        else:
+            st.session_state["lemb_com_mes"] = _m_cur + 1
+
+    cn_prev, cn_mes, cn_ano, cn_next, cn_sync = st.columns([0.85, 1.35, 0.85, 0.85, 1.55], vertical_alignment="bottom")
+    with cn_prev:
+        st.button("⬅️ Anterior", key="btn_lemb_com_prev", use_container_width=True, on_click=_lemb_com_ir_anterior)
+    with cn_mes:
+        _mes_lemb_c = st.selectbox(
+            "📅 Mês de Referência:",
+            list(range(1, 13)),
+            format_func=lambda m: f"{m:02d} — {_nomes_mes_lc[m]}",
+            key="lemb_com_mes",
+        )
+    with cn_ano:
+        _anos_lemb_c = list(range(2024, max(_hoje_dt_c.year + 3, 2029)))
+        if int(st.session_state["lemb_com_ano"]) not in _anos_lemb_c:
+            st.session_state["lemb_com_ano"] = _hoje_dt_c.year
+        _ano_lemb_c = st.selectbox("📆 Ano:", _anos_lemb_c, key="lemb_com_ano")
+    with cn_next:
+        st.button("Próximo ➡️", key="btn_lemb_com_next", use_container_width=True, on_click=_lemb_com_ir_proximo)
+
+    _mes_ref_sel_c = f"{int(_ano_lemb_c):04d}-{int(_mes_lemb_c):02d}"
+    _mes_ref_hoje_c = _hoje_dt_c.strftime("%Y-%m")
+
+    # Ao navegar para um mês novo (atual ou futuro) ainda vazio, replica automaticamente as contas fixas mensais sem apagar o histórico anterior
+    if _mes_ref_sel_c >= _mes_ref_hoje_c:
+        _copiados_auto_c = _db_lemb.copiar_recorrentes_para_mes(user_id, _mes_ref_sel_c, apenas_se_vazio=True)
+        if _copiados_auto_c > 0:
+            st.toast(f"🔁 {_copiados_auto_c} conta(s) fixa(s) mensal(is) carregada(s) para {_nomes_mes_lc[int(_mes_lemb_c)]}/{_ano_lemb_c}!", icon="📅")
+
+    with cn_sync:
+        if st.button("🔁 Trazer Contas Mensais", key="btn_lemb_com_sync_rec", use_container_width=True, help="Copia para este mês as contas marcadas como 'Mensal?' do mês anterior que ainda não estejam aqui."):
+            _n_cop_c = _db_lemb.copiar_recorrentes_para_mes(user_id, _mes_ref_sel_c, apenas_se_vazio=False)
+            if _n_cop_c > 0:
+                st.toast(f"✅ {_n_cop_c} conta(s) mensal(is) copiada(s) para {_nomes_mes_lc[int(_mes_lemb_c)]}/{_ano_lemb_c}!")
+                st.rerun()
+            else:
+                st.info("Todas as contas fixas mensais do mês anterior já estão presentes neste mês.")
+
+    if _mes_ref_sel_c == _mes_ref_hoje_c:
+        _tag_comp_c = f"📍 Mês Atual: {_nomes_mes_lc[int(_mes_lemb_c)]}/{_ano_lemb_c}"
+        _cor_comp_c = "#10B981"
+    elif _mes_ref_sel_c < _mes_ref_hoje_c:
+        _tag_comp_c = f"🗂️ Histórico Preservado: {_nomes_mes_lc[int(_mes_lemb_c)]}/{_ano_lemb_c}"
+        _cor_comp_c = "#38BDF8"
+    else:
+        _tag_comp_c = f"🗓️ Planejamento Futuro: {_nomes_mes_lc[int(_mes_lemb_c)]}/{_ano_lemb_c}"
+        _cor_comp_c = "#F0C75E"
+    st.html(
+        f'<div style="display:inline-block; background: rgba(14,54,70,0.7); border:1px solid {_cor_comp_c}; '
+        f'color:{_cor_comp_c}; border-radius:999px; padding:4px 14px; font-size:0.80rem; font-weight:800; margin: 4px 0 10px 0;">'
+        f'{_tag_comp_c} • Os dados de outros meses permanecem 100% salvos</div>'
+    )
+
+    df_anot_c = _db_lemb.listar_anotacoes_vencimentos(user_id, mes_ref=_mes_ref_sel_c)
     if not df_anot_c.empty:
         df_anot_c["dia_num"] = df_anot_c["data_vencimento"].apply(lambda x: _extrair_dia_venc_c(x, hoje_dia_c))
         df_anot_c["ordem_status"] = df_anot_c["status_lembrete"].apply(lambda s: 0 if str(s) == "Pendente" else 1)
@@ -1651,7 +1845,12 @@ elif "Lembretes" in menu or "Anotações" in menu:
             st_lc = str(r_ac.get("status_lembrete", "Pendente"))
             v_ec = float(r_ac.get("valor_estimado") or 0.0)
             dia_vc = int(r_ac.get("dia_num", hoje_dia_c))
-            dias_rc = dia_vc - hoje_dia_c
+            if _mes_ref_sel_c < _mes_ref_hoje_c:
+                dias_rc = -1
+            elif _mes_ref_sel_c > _mes_ref_hoje_c:
+                dias_rc = 30
+            else:
+                dias_rc = dia_vc - hoje_dia_c
             if st_lc == "Pendente":
                 qtd_pend_c += 1
                 val_pend_c += v_ec
@@ -1670,7 +1869,7 @@ elif "Lembretes" in menu or "Anotações" in menu:
     with kc2:
         st.metric("⏳ Vencem nos Próximos 7 Dias", f"{qtd_p7_c} conta(s)", delta=f"R$ {val_p7_c:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."), delta_color="off")
     with kc3:
-        st.metric("📌 Total Pendente no Bloco", f"{qtd_pend_c} conta(s)", delta=f"R$ {val_pend_c:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."), delta_color="off")
+        st.metric("📌 Total Pendente no Mês", f"{qtd_pend_c} conta(s)", delta=f"R$ {val_pend_c:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."), delta_color="off")
     with kc4:
         st.metric("✅ Já Pagas / Baixadas", f"{qtd_pg_c} conta(s)", delta="Concluídas", delta_color="normal")
 
@@ -1678,7 +1877,7 @@ elif "Lembretes" in menu or "Anotações" in menu:
     col_esq_c, col_dir_c = st.columns([1.45, 1.0], gap="large")
 
     with col_esq_c:
-        st.markdown("### 📅 1. Anotar Conta & Dia de Vencimento")
+        st.markdown(f"### 📅 1. Anotar Conta em {_nomes_mes_lc[int(_mes_lemb_c)]}/{_ano_lemb_c}")
         with st.form("form_nova_anotacao_comercial", clear_on_submit=True):
             fc1, fc2, fc3 = st.columns([1.9, 0.9, 1.0])
             with fc1:
@@ -1697,18 +1896,22 @@ elif "Lembretes" in menu or "Anotações" in menu:
                 if not ac_desc.strip():
                     st.warning("⚠️ Informe o nome da conta ou despesa para anotar.")
                 else:
-                    _db_lemb.adicionar_anotacao_vencimento(user_id, ac_desc.strip(), f"{int(ac_dia):02d}", float(ac_val), ac_obs.strip(), 1 if ac_rec else 0)
-                    st.toast(f"📝 '{ac_desc.strip()}' anotada para o Dia {int(ac_dia):02d}!")
+                    _db_lemb.adicionar_anotacao_vencimento(user_id, ac_desc.strip(), f"{int(ac_dia):02d}", float(ac_val), ac_obs.strip(), 1 if ac_rec else 0, mes_ref=_mes_ref_sel_c)
+                    st.toast(f"📝 '{ac_desc.strip()}' anotada para o Dia {int(ac_dia):02d} ({_nomes_mes_lc[int(_mes_lemb_c)]}/{_ano_lemb_c})!")
                     st.rerun()
 
         st.markdown("---")
         filtro_vis_c = st.radio("Exibir lembretes:", ["📌 Apenas Pendentes", "📋 Todos (Pendentes + Pagos)", "✏️ Editar Tudo em Tabela"], horizontal=True, key="rad_filtro_anot_com")
 
         if df_anot_c.empty:
-            st.info("✨ Nenhuma conta anotada ainda. Use o quadro acima para anotar suas próximas contas e o dia de vencimento!")
+            st.info(f"✨ Nenhuma conta anotada em {_nomes_mes_lc[int(_mes_lemb_c)]}/{_ano_lemb_c}. Use o quadro acima para adicionar ou clique em **🔁 Trazer Contas Mensais**!")
         elif filtro_vis_c == "✏️ Editar Tudo em Tabela":
+            st.caption("Edite descrições, dia, valores ou status — e marque a caixa **🗑️ Excluir** nas linhas que deseja remover. Depois clique em **💾 Salvar Alterações da Tabela**:")
+            df_tbl_in_c = df_anot_c[["id", "descricao", "dia_num", "valor_estimado", "observacao", "status_lembrete", "recorrente_mensal"]].copy()
+            df_tbl_in_c["recorrente_mensal"] = df_tbl_in_c["recorrente_mensal"].astype(bool)
+            df_tbl_in_c["excluir"] = False
             df_ed_c = st.data_editor(
-                df_anot_c[["id", "descricao", "dia_num", "valor_estimado", "observacao", "status_lembrete", "recorrente_mensal"]],
+                df_tbl_in_c,
                 column_config={
                     "id": st.column_config.NumberColumn("ID", disabled=True, width="small"),
                     "descricao": st.column_config.TextColumn("Conta / Despesa", width="medium"),
@@ -1717,24 +1920,49 @@ elif "Lembretes" in menu or "Anotações" in menu:
                     "observacao": st.column_config.TextColumn("Observação / Pix / Boleto", width="medium"),
                     "status_lembrete": st.column_config.SelectboxColumn("Status", options=["Pendente", "Pago"], width="small"),
                     "recorrente_mensal": st.column_config.CheckboxColumn("Mensal?", width="small"),
+                    "excluir": st.column_config.CheckboxColumn("🗑️ Excluir", width="small", help="Marque para excluir esta conta ao salvar"),
                 },
                 hide_index=True,
                 use_container_width=True,
-                key="editor_anotacoes_comercial"
+                key=f"editor_anotacoes_comercial_{_mes_ref_sel_c}"
             )
             if st.button("💾 Salvar Alterações da Tabela", type="primary", use_container_width=True, key="btn_save_tbl_anot_c"):
+                status_antes_c = {int(r["id"]): str(r["status_lembrete"]) for _, r in df_anot_c.iterrows()}
+                ids_excluir_c = []
                 for _, r_ec in df_ed_c.iterrows():
-                    dia_ed_c = max(1, min(31, int(r_ec["dia_num"] or 1)))
-                    _db_lemb.atualizar_anotacao_completa(
-                        user_id, int(r_ec["id"]), r_ec["descricao"], f"{dia_ed_c:02d}",
-                        float(r_ec["valor_estimado"] or 0.0), r_ec["observacao"], r_ec["status_lembrete"], 1 if r_ec["recorrente_mensal"] else 0
-                    )
-                st.success("✅ Anotações atualizadas com sucesso!")
+                    id_row_c = int(r_ec["id"])
+                    if bool(r_ec.get("excluir")):
+                        ids_excluir_c.append(id_row_c)
+                    else:
+                        dia_ed_c = max(1, min(31, int(r_ec["dia_num"] or 1)))
+                        novo_st_c = str(r_ec["status_lembrete"])
+                        _db_lemb.atualizar_anotacao_completa(
+                            user_id, id_row_c, r_ec["descricao"], f"{dia_ed_c:02d}",
+                            float(r_ec["valor_estimado"] or 0.0), r_ec["observacao"], novo_st_c, 1 if r_ec["recorrente_mensal"] else 0
+                        )
+                        if status_antes_c.get(id_row_c) != "Pago" and novo_st_c == "Pago":
+                            _enfileirar_lembrete_pago_com(id_row_c, r_ec["descricao"], r_ec["valor_estimado"], r_ec["observacao"])
+                if ids_excluir_c:
+                    _db_lemb.excluir_anotacoes_lote(user_id, ids_excluir_c)
+                    st.success(f"✅ Alterações salvas e {len(ids_excluir_c)} lembrete(s) excluído(s)!")
+                else:
+                    st.success("✅ Anotações atualizadas com sucesso!")
                 st.rerun()
+
+            with st.expander("🗑️ Excluir Lembrete Específico (Atalho Rápido Celular)", expanded=False):
+                opcoes_del_c = {
+                    f"ID {int(r['id'])} • {r['descricao']} (Dia {int(r['dia_num']):02d} • R$ {float(r['valor_estimado'] or 0):,.2f})": int(r["id"])
+                    for _, r in df_anot_c.iterrows()
+                }
+                sel_del_c = st.selectbox("Selecione o lembrete para excluir:", list(opcoes_del_c.keys()), key=f"sel_del_anot_c_{_mes_ref_sel_c}")
+                if st.button("🗑️ Confirmar Exclusão", key="btn_conf_del_anot_c", use_container_width=True):
+                    _db_lemb.excluir_anotacao_vencimento(user_id, opcoes_del_c[sel_del_c])
+                    st.toast("🗑️ Lembrete excluído com sucesso!")
+                    st.rerun()
         else:
             df_show_c = df_anot_c[df_anot_c["status_lembrete"] == "Pendente"] if filtro_vis_c == "📌 Apenas Pendentes" else df_anot_c
             if df_show_c.empty:
-                st.success("🎉 Todas as contas anotadas já estão marcadas como Pagas!")
+                st.success(f"🎉 Todas as contas de {_nomes_mes_lc[int(_mes_lemb_c)]}/{_ano_lemb_c} já estão marcadas como Pagas!")
             else:
                 for _, r_ic in df_show_c.iterrows():
                     id_ic = int(r_ic["id"])
@@ -1744,10 +1972,14 @@ elif "Lembretes" in menu or "Anotações" in menu:
                     st_ic = str(r_ic.get("status_lembrete") or "Pendente")
                     rec_ic = int(r_ic.get("recorrente_mensal") or 0)
                     dia_ic = int(r_ic.get("dia_num", hoje_dia_c))
-                    dt_fmt_ic = f"Dia {dia_ic:02d}"
+                    dt_fmt_ic = f"Dia {dia_ic:02d}/{int(_mes_lemb_c):02d}"
                     dias_ic = dia_ic - hoje_dia_c
                     if st_ic == "Pago":
                         cor_b, bg_c, b_txt, b_bg = "#10B981", "rgba(16, 185, 129, 0.08)", "✅ PAGA", "#059669"
+                    elif _mes_ref_sel_c < _mes_ref_hoje_c:
+                        cor_b, bg_c, b_txt, b_bg = "#EF4444", "rgba(239, 68, 68, 0.14)", "🔴 PENDENTE (MÊS ANTERIOR)", "#DC2626"
+                    elif _mes_ref_sel_c > _mes_ref_hoje_c:
+                        cor_b, bg_c, b_txt, b_bg = "#38BDF8", "rgba(14, 54, 70, 0.55)", "🗓️ AGENDADA", "#0284C7"
                     elif dias_ic < 0:
                         cor_b, bg_c, b_txt, b_bg = "#EF4444", "rgba(239, 68, 68, 0.14)", f"🔴 ATRASADA HÁ {abs(dias_ic)} DIA(S)", "#DC2626"
                     elif dias_ic == 0:
@@ -1780,6 +2012,7 @@ elif "Lembretes" in menu or "Anotações" in menu:
                         if st_ic == "Pendente":
                             if st.button("✅ Paguei", key=f"btn_ok_anot_c_{id_ic}", use_container_width=True, type="primary"):
                                 _db_lemb.atualizar_status_anotacao(user_id, id_ic, "Pago")
+                                _enfileirar_lembrete_pago_com(id_ic, desc_ic, val_ic, obs_ic)
                                 st.toast(f"✅ '{desc_ic}' (Dia {dia_ic:02d}) marcada como Paga!")
                                 st.rerun()
                         else:
@@ -1831,7 +2064,7 @@ elif "Guia" in menu:
             "#10B981",
             "É por onde tudo começa! Escolha entre <b>📤 DESPESAS</b> ou <b>📥 RENDA</b>, clique no <b>ícone circular colorido</b> dentro de uma das 3 Caixinhas (<b>50% Essencial</b>, <b>30% Estilo de Vida</b> ou <b>20% Futuro</b>), informe o valor e clique em <b>Salvar</b>. Você também pode ler cupons fiscais com o <b>📸 Scanner IA</b> ou importar extratos na aba <b>📂 Importar CSV</b>.",
             "✍️ Lançamentos",
-            "✍️ Abrir Lançamentos & 3 Caixinhas"
+            "✍️ Abrir Lançamentos"
         ),
         (
             "2️⃣ 🪙 Painel & Gráficos (Dashboard Executivo)",
@@ -1842,12 +2075,12 @@ elif "Guia" in menu:
             "🪙 Abrir Painel & Gráficos"
         ),
         (
-            "3️⃣ 💰 Contas & Extrato (Tabela Editável e Alertas)",
+            "3️⃣ ✏️ Editar Lançamentos (Tabela Editável e Alertas)",
             "Consulta, Filtros e Reclassificação",
             "#38BDF8",
             "Liste todos os seus lançamentos filtrando por mês, categoria, banco ou busca por texto. Na <b>✏️ Tabela Editável</b>, basta dar 2 cliques em qualquer linha para trocar a categoria, o ícone ou mudar o status de <i>Pendente</i> para <i>Pago</i>.",
             "📊 Extrato e Alertas",
-            "💰 Abrir Contas & Extrato"
+            "✏️ Abrir Editar Lançamentos"
         ),
         (
             "4️⃣ 📝 Lembretes & Anotações (Bloco Independente)",
@@ -1858,12 +2091,12 @@ elif "Guia" in menu:
             "📝 Abrir Lembretes & Anotações"
         ),
         (
-            "5️⃣ 🔄 Pagamentos & Faturas de Cartão",
+            "5️⃣ 💳 Controle Cartão de Crédito",
             "Importação de Faturas & Melhor Dia de Compra",
             "#EC4899",
             "Descubra o melhor dia para comprar no seu cartão e faça upload das suas faturas em <b>Excel (Itaú/Nubank)</b> ou <b>PDF (Santander, inclusive com senha)</b>. O sistema classifica os itens automaticamente para você revisar antes de salvar.",
             "💳 Faturas de Cartão",
-            "🔄 Abrir Faturas de Cartão"
+            "💳 Abrir Controle Cartão de Crédito"
         ),
         (
             "6️⃣ 📊 Meu Patrimônio & Consultor IA",
@@ -1874,12 +2107,12 @@ elif "Guia" in menu:
             "📊 Abrir Meu Patrimônio"
         ),
         (
-            "7️⃣ 🎯 Sonhos & Caixinhas Planejadas",
+            "7️⃣ 🎯 Planejando o Futuro",
             "Metas Financeiras com Barra de Progresso",
             "#14B8A6",
             "Crie objetivos específicos (ex: <i>Reserva de Emergência, Viagem, Casa, Carro</i>) com valor-alvo e prazo. Sempre que guardar dinheiro, clique em <b>💰 + Aplicar na Caixinha</b> e o app mostrará exatamente quantos % faltam para realizar seu sonho!",
             "🎯 Sonhos & Caixinhas",
-            "🎯 Abrir Sonhos & Caixinhas"
+            "🎯 Abrir Planejando o Futuro"
         ),
         (
             "8️⃣ ⚙️ Configurações & Segurança",

@@ -21,7 +21,7 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
     from ui_components import render_cabecalho_pagina
     render_cabecalho_pagina(
         icone="💳",
-        titulo="Gestão de Faturas de Cartão",
+        titulo="Controle Cartão de Crédito",
         subtitulo="Leitura de faturas (Itaú, Santander, Nubank), cálculo do melhor dia de compra e projeção de parcelas",
         tag="CARTÕES & PARCELAMENTOS",
         cor_destaque="#38BDF8",
@@ -62,10 +62,8 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
         
         st.write("")
         
-        # --- DOIS GRÁFICOS DE EVOLUÇÃO ---
-        g_col1, g_col2 = st.columns(2)
-        
-        with g_col1:
+        # --- DOIS GRÁFICOS DE EVOLUÇÃO (UM ABAIXO DO OUTRO EM LARGURA TOTAL) ---
+        with st.container():
             tab_bar, tab_lin = st.tabs(["💳 Por Cartão (Comparativo)", "📈 Linha de Tendência Total"])
             
             with tab_bar:
@@ -80,14 +78,15 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                     title='Total de Gastos por Cartão / Mês',
                     color_discrete_map=mapa_cores_cartao
                 )
-                fig1.update_traces(texttemplate='R$ %{y:,.2f}', textposition='outside', opacity=0.88, marker=dict(line=dict(width=1, color='rgba(255,255,255,0.08)')))
+                fig1.update_traces(texttemplate='R$ %{y:,.2f}', textposition='outside', cliponaxis=False, opacity=0.88, marker=dict(line=dict(width=1, color='rgba(255,255,255,0.08)')))
                 fig1.update_layout(
                     paper_bgcolor='rgba(0,0,0,0)',
                     plot_bgcolor='rgba(0,0,0,0)',
                     font=dict(family='Plus Jakarta Sans', color='#F9FAFB'),
                     xaxis=dict(title='Mês da Fatura', showgrid=False),
                     yaxis=dict(title='Valor Total (R$)', gridcolor='rgba(212, 175, 55, 0.1)'),
-                    legend=dict(orientation='h', yanchor='bottom', y=-0.35, xanchor='center', x=0.5)
+                    legend=dict(orientation='h', yanchor='top', y=-0.22, xanchor='center', x=0.5, title_text=''),
+                    margin=dict(t=55, b=85, l=20, r=20),
                 )
                 st.plotly_chart(fig1, use_container_width=True)
                 
@@ -111,16 +110,20 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                     plot_bgcolor='rgba(0,0,0,0)',
                     font=dict(family='Plus Jakarta Sans', color='#F9FAFB'),
                     xaxis=dict(title='Mês da Fatura', showgrid=False),
-                    yaxis=dict(title='Valor Total (R$)', gridcolor='rgba(212, 175, 55, 0.1)')
+                    yaxis=dict(title='Valor Total (R$)', gridcolor='rgba(212, 175, 55, 0.1)'),
+                    margin=dict(t=55, b=50, l=20, r=20),
                 )
                 st.plotly_chart(fig_linha, use_container_width=True)
-                
-        with g_col2:
+
+        st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
+
+        with st.container():
             tab_sub_f, tab_cat, tab_pct = st.tabs(["🏷️ Por Ícone", "🎯 Por Categoria (50/30/20)", "📊 Distribuição Percentual"])
             
             with tab_sub_f:
                 if 'subcategoria' in df_cartao_evol.columns:
                     df_sub_card = df_cartao_evol[df_cartao_evol['tipo'] == 'Despesa'].groupby('subcategoria', as_index=False)['valor'].sum().sort_values('valor', ascending=True)
+                    _max_sub_c = float(df_sub_card['valor'].max()) if not df_sub_card.empty else 1.0
                     fig_sub_c = px.bar(
                         df_sub_card,
                         x='valor',
@@ -130,15 +133,15 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                         color='valor',
                         color_continuous_scale=['#4E89AE', '#C2A35C', '#D97736']
                     )
-                    fig_sub_c.update_traces(texttemplate='R$ %{x:,.2f}', textposition='outside')
+                    fig_sub_c.update_traces(texttemplate='R$ %{x:,.2f}', textposition='outside', cliponaxis=False)
                     fig_sub_c.update_layout(
                         paper_bgcolor='rgba(0,0,0,0)',
                         plot_bgcolor='rgba(0,0,0,0)',
                         font=dict(family='Plus Jakarta Sans', color='#F9FAFB'),
-                        xaxis=dict(title='Valor (R$)', gridcolor='rgba(212, 175, 55, 0.1)'),
+                        xaxis=dict(title='Valor (R$)', gridcolor='rgba(212, 175, 55, 0.1)', range=[0, _max_sub_c * 1.24]),
                         yaxis=dict(title='', showgrid=False),
                         coloraxis_showscale=False,
-                        margin=dict(l=10, r=40, t=40, b=10)
+                        margin=dict(l=10, r=110, t=48, b=20)
                     )
                     st.plotly_chart(fig_sub_c, use_container_width=True)
                 else:

@@ -30,8 +30,8 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
 
     from ui_components import render_cabecalho_pagina
     render_cabecalho_pagina(
-        icone="📊",
-        titulo="Extrato Consolidado & Alertas",
+        icone="✏️",
+        titulo="Editar Lançamentos",
         subtitulo="Acompanhe o status dos pagamentos com filtro por período, busca rápida e alertas visuais de vencimento",
         tag="CONTAS & AUDITORIA",
         cor_destaque="#FFD86B",
@@ -167,9 +167,12 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                     st.session_state["filtro_extrato_busca"] = ""
                     st.rerun()
             with col_b_at3:
-                if st.button("⬅️ Voltar ao Painel Principal", type="primary", use_container_width=True, key="btn_voltar_painel_graf_com"):
+                _veio_termo_c = str(rot_at).startswith("Termômetro:")
+                _lbl_volt_c = "⬅️ Voltar ao Termômetro" if _veio_termo_c else "⬅️ Voltar ao Painel Principal"
+                _dest_volt_c = "🌡️ Termômetro 50/30/20" if _veio_termo_c else "🏠 Painel Principal"
+                if st.button(_lbl_volt_c, type="primary", use_container_width=True, key="btn_voltar_painel_graf_com"):
                     st.session_state.pop("atalho_grafico_ativo", None)
-                    st.session_state["nav_redirect_menu"] = "🏠 Painel Principal"
+                    st.session_state["nav_redirect_menu"] = _dest_volt_c
                     st.rerun()
         
         # Aplicar filtros
@@ -194,10 +197,10 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
         if filtro_busca:
             termo = filtro_busca.lower()
             mask_busca = (
-                df_filtrado['descricao'].astype(str).str.lower().str.contains(termo, na=False) |
-                df_filtrado['categoria_503020'].astype(str).str.lower().str.contains(termo, na=False) |
-                df_filtrado['subcategoria'].astype(str).str.lower().str.contains(termo, na=False) |
-                df_filtrado['banco'].astype(str).str.lower().str.contains(termo, na=False)
+                df_filtrado['descricao'].astype(str).str.lower().str.contains(termo, na=False, regex=False) |
+                df_filtrado['categoria_503020'].astype(str).str.lower().str.contains(termo, na=False, regex=False) |
+                df_filtrado['subcategoria'].astype(str).str.lower().str.contains(termo, na=False, regex=False) |
+                df_filtrado['banco'].astype(str).str.lower().str.contains(termo, na=False, regex=False)
             )
             df_filtrado = df_filtrado[mask_busca]
             

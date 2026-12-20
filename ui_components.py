@@ -261,119 +261,96 @@ def _svg_termometro_tubo(
     tipo_meta: str = "max",
 ) -> str:
     """
-    Gera o SVG de um termômetro real integrado ao líquido ondulado da arte EconomyContY:
-    - Fundo com líquido ondulado + bolhas subindo conforme o percentual real (0% a 100%).
-    - Haste central de vidro graduado (0%, 25%, 50%, 75%, 100%) com coluna de líquido e bulbo 3D na base.
-    - Linha tracejada marcando exatamente a meta (50%, 30% ou 20%).
+    Desenha um termômetro real 100% em HTML + CSS puro (imune ao sanitizador DOMPurify
+    do st.html que remove tags <svg>):
+    - Líquido colorido de fundo subindo proporcionalmente ao percentual real (0% a 100%).
+    - Haste central de vidro graduado com coluna de líquido e bulbo 3D luminoso na base.
+    - Linha tracejada exata da meta (50%, 30% ou 20%) + escala graduada (0% a 100%).
     """
     pct_clamp = max(0.0, min(float(pct_real or 0.0), 100.0))
 
-    # Coordenadas do tubo de medição (Y=18 -> 100%, Y=148 -> 0%, altura útil = 130px)
-    y_topo = 18.0
-    y_base = 148.0
-    h_util = y_base - y_topo  # 130px
-
-    y_nivel = y_base - (pct_clamp / 100.0) * h_util
-    y_meta = y_base - (meta_pct / 100.0) * h_util
-
-    # Altura mínima visível de líquido no fundo da cápsula (para manter o bulbo elegante mesmo em 0%)
-    y_onda = min(y_nivel, 152.0) if pct_clamp > 0 else 156.0
-    y_onda_c1 = max(y_onda - 6.0, 10.0)
-    y_onda_c2 = min(y_onda + 6.0, 170.0)
-
-    # Cor da coluna quando estoura limite (Essencial > 50% ou Estilo > 30%)
-    cor_col_topo = "#DC2626" if alerta_excesso else cor_clara
-    cor_col_meio = "#B91C1C" if alerta_excesso else cor_principal
-    cor_bulbo_a = "#EF4444" if alerta_excesso else cor_clara
-    cor_bulbo_b = "#991B1B" if alerta_excesso else cor_escura
-
-    # Altura preenchida da haste central do termômetro (vai do nível até o bulbo em y=164)
-    col_y = y_nivel if pct_clamp > 0 else y_base
-    col_h = max(164.0 - col_y, 6.0)
-
-    # Rótulo da linha da meta
-    meta_rotulo = f"Meta {int(meta_pct)}%"
-    y_meta_txt = max(y_meta - 4.0, 14.0)
-
-    # Marcações da escala graduada (0%, 25%, 50%, 75%, 100%)
-    marcas_svg = []
-    for valor_m in (100, 75, 50, 25, 0):
-        ym = y_base - (valor_m / 100.0) * h_util
-        marcas_svg.append(
-            f'<line x1="126" y1="{ym:.1f}" x2="136" y2="{ym:.1f}" stroke="{cor_principal}" stroke-opacity="0.55" stroke-width="1.4" stroke-linecap="round" />'
-            f'<text x="140" y="{ym + 3.5:.1f}" font-size="9.5" font-weight="700" fill="#475569" font-family="Plus Jakarta Sans, Arial, sans-serif">{valor_m}%</text>'
-        )
-    # Risquinhos intermediários de termômetro (a cada 12.5%)
-    for valor_sub in (12.5, 37.5, 62.5, 87.5):
-        ys = y_base - (valor_sub / 100.0) * h_util
-        marcas_svg.append(
-            f'<line x1="126" y1="{ys:.1f}" x2="131.5" y2="{ys:.1f}" stroke="{cor_principal}" stroke-opacity="0.32" stroke-width="1.0" stroke-linecap="round" />'
-        )
-    marcas_str = "".join(marcas_svg)
-
-    # Bolhas sutis acima do bulbo quando há líquido
-    bolhas_svg = ""
-    if pct_clamp >= 8:
-        bolhas_svg = (
-            f'<circle cx="72" cy="{min(y_onda + 18, 158):.1f}" r="2.6" fill="#FFFFFF" fill-opacity="0.40" />'
-            f'<circle cx="152" cy="{min(y_onda + 26, 162):.1f}" r="2.0" fill="#FFFFFF" fill-opacity="0.34" />'
-            f'<circle cx="88" cy="{min(y_onda + 34, 166):.1f}" r="1.7" fill="#FFFFFF" fill-opacity="0.30" />'
-        )
-
-    # Cor da linha da meta
+    # Cores da coluna/bulbo (vermelho vibrante quando estoura o limite)
+    cor_col_topo = "#EF4444" if alerta_excesso else cor_clara
+    cor_col_meio = "#DC2626" if alerta_excesso else cor_principal
+    cor_col_base = "#991B1B" if alerta_excesso else cor_escura
     cor_linha_meta = "#B91C1C" if alerta_excesso else ("#0F766E" if (tipo_meta == "min" and pct_clamp >= meta_pct) else cor_principal)
 
+    # Altura útil da haste interna (120px): 0% fica em bottom=36px (topo do bulbo), 100% em bottom=156px
+    haste_px = 120.0
+    base_bulbo_px = 36.0
+    meta_bottom_px = base_bulbo_px + (meta_pct / 100.0) * haste_px
+    onda_height_px = max(24.0, base_bulbo_px + (pct_clamp / 100.0) * haste_px)
+    col_fill_pct = max(4.0, pct_clamp) if pct_clamp > 0 else 0.0
+
+    # Marcações da escala graduada (0%, 25%, 50%, 75%, 100%)
+    marcas_html = []
+    for valor_m in (100, 75, 50, 25, 0):
+        b_px = base_bulbo_px + (valor_m / 100.0) * haste_px
+        marcas_html.append(
+            f'<div style="position:absolute; left:calc(50% + 17px); bottom:{b_px - 6:.1f}px; '
+            f'display:flex; align-items:center; gap:4px; z-index:4; pointer-events:none;">'
+            f'<span style="width:9px; height:1.6px; background:{cor_principal}; opacity:0.65; display:inline-block; border-radius:2px;"></span>'
+            f'<span style="font-size:0.64rem; font-weight:800; color:#334155; line-height:1;">{valor_m}%</span>'
+            f'</div>'
+        )
+    marcas_str = "".join(marcas_html)
+
+    # Bolhas sutis no líquido quando > 8%
+    bolhas_html = ""
+    if pct_clamp >= 8:
+        bolhas_html = (
+            '<div style="position:absolute; left:22%; bottom:32px; width:7px; height:7px; border-radius:50%; background:rgba(255,255,255,0.45); z-index:2;"></div>'
+            '<div style="position:absolute; right:22%; bottom:46px; width:5px; height:5px; border-radius:50%; background:rgba(255,255,255,0.38); z-index:2;"></div>'
+            '<div style="position:absolute; left:30%; bottom:56px; width:4px; height:4px; border-radius:50%; background:rgba(255,255,255,0.34); z-index:2;"></div>'
+        )
+
     return (
-        f'<svg viewBox="0 0 220 194" width="100%" style="display:block; max-width:230px; margin:0 auto; overflow:visible;">'
-        f'<defs>'
-        f'<clipPath id="clip_caps_{uid}"><rect x="6" y="4" width="208" height="184" rx="20" ry="20" /></clipPath>'
-        f'<linearGradient id="grad_wave_{uid}" x1="0" y1="0" x2="0" y2="1">'
-        f'<stop offset="0%" stop-color="{cor_clara}" stop-opacity="0.30" />'
-        f'<stop offset="100%" stop-color="{cor_escura}" stop-opacity="0.52" />'
-        f'</linearGradient>'
-        f'<linearGradient id="grad_col_{uid}" x1="0" y1="0" x2="1" y2="0">'
-        f'<stop offset="0%" stop-color="{cor_col_topo}" />'
-        f'<stop offset="50%" stop-color="{cor_col_meio}" />'
-        f'<stop offset="100%" stop-color="{cor_bulbo_b}" />'
-        f'</linearGradient>'
-        f'<radialGradient id="grad_bulb_{uid}" cx="38%" cy="32%" r="65%">'
-        f'<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.85" />'
-        f'<stop offset="32%" stop-color="{cor_bulbo_a}" />'
-        f'<stop offset="100%" stop-color="{cor_bulbo_b}" />'
-        f'</radialGradient>'
-        f'<linearGradient id="grad_glass_{uid}" x1="0" y1="0" x2="1" y2="0">'
-        f'<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.82" />'
-        f'<stop offset="35%" stop-color="#F1F5F9" stop-opacity="0.45" />'
-        f'<stop offset="100%" stop-color="#CBD5E1" stop-opacity="0.55" />'
-        f'</linearGradient>'
-        f'</defs>'
-        # Câmara externa arredondada de fundo
-        f'<rect x="6" y="4" width="208" height="184" rx="20" ry="20" fill="#F8F5EE" stroke="{cor_principal}" stroke-opacity="0.22" stroke-width="1.2" />'
-        # Líquido ondulado de fundo (inspirado na Imagem 2)
-        f'<g clip-path="url(#clip_caps_{uid})">'
-        f'<path d="M 4 {y_onda:.1f} Q 58 {y_onda_c1:.1f}, 110 {y_onda:.1f} T 216 {y_onda:.1f} L 216 192 L 4 192 Z" fill="url(#grad_wave_{uid})" />'
-        f'<path d="M 4 {y_onda:.1f} Q 58 {y_onda_c1:.1f}, 110 {y_onda:.1f} T 216 {y_onda:.1f}" fill="none" stroke="{cor_principal}" stroke-opacity="0.42" stroke-width="1.6" />'
-        f'{bolhas_svg}'
-        f'</g>'
-        # Linha tracejada da Meta (50%, 30%, 20%)
-        f'<line x1="14" y1="{y_meta:.1f}" x2="206" y2="{y_meta:.1f}" stroke="{cor_linha_meta}" stroke-width="1.5" stroke-dasharray="4 3" stroke-opacity="0.85" />'
-        f'<rect x="14" y="{y_meta_txt - 11:.1f}" width="66" height="15" rx="7" fill="{cor_linha_meta}" />'
-        f'<text x="47" y="{y_meta_txt:.1f}" text-anchor="middle" font-size="8.8" font-weight="800" fill="#FFFFFF" font-family="Plus Jakarta Sans, Arial, sans-serif">{meta_rotulo}</text>'
-        # Escala graduada à direita do tubo
+        f'<div class="ec-thermo-chamber ec-thermo-{uid}" style="'
+        f'position:relative; width:100%; height:184px; border-radius:20px; overflow:hidden; '
+        f'background:linear-gradient(180deg, #FBF8F1 0%, #F1EBE0 100%); '
+        f'border:1.5px solid rgba(15, 59, 76, 0.16); '
+        f'box-shadow:inset 0 2px 8px rgba(15, 23, 42, 0.06);">'
+        # Líquido translúcido de fundo subindo proporcionalmente ao percentual real
+        f'<div style="position:absolute; left:-6%; right:-6%; bottom:0; height:{onda_height_px:.1f}px; '
+        f'background:linear-gradient(180deg, {cor_col_topo}44 0%, {cor_col_meio}77 55%, {cor_col_base}99 100%); '
+        f'border-top:2px solid {cor_col_meio}88; border-radius:42% 42% 0 0 / 12px 12px 0 0; '
+        f'transition:height 0.4s ease; z-index:1;"></div>'
+        f'{bolhas_html}'
+        # Linha tracejada da Meta + pílula esquerda
+        f'<div style="position:absolute; left:8px; right:8px; bottom:{meta_bottom_px:.1f}px; '
+        f'border-top:2px dashed {cor_linha_meta}; opacity:0.88; z-index:3; pointer-events:none;"></div>'
+        f'<div style="position:absolute; left:8px; bottom:{meta_bottom_px + 3:.1f}px; z-index:5; '
+        f'background:{cor_linha_meta}; color:#FFFFFF; font-size:0.62rem; font-weight:800; '
+        f'padding:2px 7px; border-radius:999px; letter-spacing:0.2px; '
+        f'box-shadow:0 2px 6px rgba(0,0,0,0.18);">Meta {int(meta_pct)}%</div>'
+        # Escala graduada à direita
         f'{marcas_str}'
-        # Tubo de vidro do termômetro (haste + bulbo)
-        f'<rect x="97" y="12" width="26" height="152" rx="13" fill="url(#grad_glass_{uid})" stroke="{cor_principal}" stroke-width="2" />'
-        f'<circle cx="110" cy="164" r="22" fill="#FFFFFF" stroke="{cor_principal}" stroke-width="2.2" />'
-        # Coluna interna do termômetro (sobe conforme pct_real!)
-        f'<rect x="102" y="{col_y:.1f}" width="16" height="{col_h:.1f}" rx="8" fill="url(#grad_col_{uid})" />'
-        # Bulbo luminoso na base com reflexo de vidro
-        f'<circle cx="110" cy="164" r="17.5" fill="url(#grad_bulb_{uid})" />'
-        f'<ellipse cx="104" cy="157" rx="4.5" ry="3" fill="#FFFFFF" fill-opacity="0.65" transform="rotate(-25 104 157)" />'
-        # Reflexo vertical sutil no vidro da haste
-        f'<rect x="101" y="18" width="3.5" height="128" rx="2" fill="#FFFFFF" fill-opacity="0.45" />'
-        # Indicador de nível exato apontando para a coluna
-        f'<circle cx="110" cy="{col_y + 2:.1f}" r="3.2" fill="#FFFFFF" stroke="{cor_col_meio}" stroke-width="1.8" />'
-        f'</svg>'
+        # Haste de vidro do termômetro (centralizada)
+        f'<div style="position:absolute; left:50%; transform:translateX(-50%); bottom:30px; '
+        f'width:26px; height:136px; border-radius:13px 13px 4px 4px; '
+        f'background:linear-gradient(90deg, rgba(255,255,255,0.92) 0%, rgba(241,245,249,0.75) 55%, rgba(203,213,225,0.82) 100%); '
+        f'border:2px solid {cor_col_meio}; box-shadow:0 4px 12px rgba(15,23,42,0.16), inset 2px 0 4px rgba(255,255,255,0.8); '
+        f'z-index:4; overflow:hidden; display:flex; align-items:flex-end; justify-content:center; padding:3px;">'
+        # Coluna interna de líquido subindo dentro da haste
+        f'<div style="width:100%; height:{col_fill_pct:.1f}%; border-radius:8px 8px 2px 2px; '
+        f'background:linear-gradient(90deg, {cor_col_topo} 0%, {cor_col_meio} 52%, {cor_col_base} 100%); '
+        f'box-shadow:inset 2px 0 4px rgba(255,255,255,0.45); transition:height 0.4s ease;"></div>'
+        # Reflexo vertical sutil no vidro
+        f'<div style="position:absolute; top:8px; bottom:8px; left:4px; width:3px; border-radius:3px; '
+        f'background:rgba(255,255,255,0.58); pointer-events:none;"></div>'
+        f'</div>'
+        # Bulbo circular 3D luminoso na base do termômetro
+        f'<div style="position:absolute; left:50%; transform:translateX(-50%); bottom:8px; '
+        f'width:42px; height:42px; border-radius:50%; background:#FFFFFF; '
+        f'border:2.2px solid {cor_col_meio}; box-shadow:0 4px 12px rgba(15,23,42,0.24); '
+        f'z-index:5; display:flex; align-items:center; justify-content:center;">'
+        f'<div style="width:32px; height:32px; border-radius:50%; position:relative; '
+        f'background:radial-gradient(circle at 35% 30%, #FFFFFF 0%, {cor_col_topo} 32%, {cor_col_meio} 72%, {cor_col_base} 100%);">'
+        f'<div style="position:absolute; top:5px; left:6px; width:9px; height:6px; border-radius:50%; '
+        f'background:rgba(255,255,255,0.68); transform:rotate(-25deg);"></div>'
+        f'</div>'
+        f'</div>'
+        f'</div>'
     )
 
 
@@ -386,6 +363,8 @@ def gerar_html_termometro_3_caixinhas(
     logo_b64: str = "",
     renda_referencia: float = 0.0,
     mostrar_cabecalho_marca: bool = True,
+    clicavel: bool = False,
+    card_id_prefix: str = "ec_th",
 ) -> str:
     """
     Gera o HTML/SVG completo do Termômetro Visual da Regra 50/30/20 inspirado na arte
@@ -524,10 +503,17 @@ def gerar_html_termometro_3_caixinhas(
         elif cx["uid"] == "inv" and tem_dados and cx["pct"] >= 20.0:
             anim_badge = "animation: ecGlowGold 2.2s ease-in-out infinite; border: 1.5px solid #10B981;"
 
+        cls_clicavel = " ec-thermo-clickable" if clicavel else ""
+        dica_clique = (
+            f'<div style="font-size:0.70rem; color:{cx["cor"]}; font-weight:700; opacity:0.85; margin-top:2px;">'
+            f'🔍 Toque para revisar lançamentos</div>'
+            if clicavel else ""
+        )
+
         cards_html.append(
-            f'<div class="ec-thermo-col" style="position:relative; padding-top:34px; display:flex; flex-direction:column;">'
+            f'<div id="{card_id_prefix}_{cx["uid"]}" class="ec-thermo-col{cls_clicavel}" style="position:relative; padding-top:34px; display:flex; flex-direction:column;">'
             # Medalhão circular sobreposto no topo com o percentual da meta (50%, 30%, 20%)
-            f'<div style="position:absolute; top:0; left:50%; transform:translateX(-50%); z-index:3; '
+            f'<div style="position:absolute; top:0; left:50%; transform:translateX(-50%); z-index:6; '
             f'width:68px; height:68px; border-radius:50%; background:#FDFBF7; '
             f'border:2px solid {"#DC2626" if cx["alerta"] else cx["cor"]}; box-shadow:0 6px 16px rgba(15, 23, 42, 0.16); '
             f'display:flex; align-items:center; justify-content:center;">'
@@ -540,7 +526,7 @@ def gerar_html_termometro_3_caixinhas(
             f'</div>'
             f'</div>'
             # Corpo da cápsula do termômetro
-            f'<div style="flex:1; background:#FFFFFF; border:2px solid {"#DC2626" if cx["alerta"] else cx["cor"]}; border-radius:26px; '
+            f'<div class="ec-thermo-body" style="flex:1; background:#FFFFFF; border:2px solid {"#DC2626" if cx["alerta"] else cx["cor"]}; border-radius:26px; '
             f'padding:44px 14px 14px 14px; text-align:center; '
             f'box-shadow:{"0 12px 28px rgba(220, 38, 38, 0.22)" if cx["alerta"] else "0 12px 26px rgba(15, 35, 45, 0.10)"}, inset 0 1px 0 rgba(255,255,255,0.9); '
             f'display:flex; flex-direction:column; justify-content:space-between; gap:8px;">'
@@ -555,11 +541,12 @@ def gerar_html_termometro_3_caixinhas(
             f'border-radius:999px; padding:4px 12px; font-size:0.86rem; font-weight:800; color:#0F2C38;">{val_fmt}</div>'
             f'{teto_html}'
             f'</div>'
-            # Termômetro SVG com líquido e bulbo
+            # Termômetro HTML/CSS real com tubo graduado, líquido e bulbo 3D
             f'<div style="margin-top:4px;">{svg_tubo}</div>'
             # Badge de status na base
             f'<div style="background:{st_bg}; color:{st_fg}; border-radius:999px; padding:5px 10px; '
             f'font-size:0.75rem; font-weight:800; letter-spacing:0.1px; {anim_badge}">{st_txt}</div>'
+            f'{dica_clique}'
             f'</div>'
             f'</div>'
         )
@@ -601,6 +588,9 @@ def gerar_html_termometro_3_caixinhas(
         '@keyframes ecPulseAlert { 0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.48); } 50% { box-shadow: 0 0 0 7px rgba(239,68,68,0); } }'
         '@keyframes ecGlowGold { 0%, 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0.45); } 50% { box-shadow: 0 0 0 7px rgba(16,185,129,0); } }'
         '.ec-thermo-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: stretch; }'
+        '.ec-thermo-clickable { cursor: pointer; transition: transform 0.16s ease; }'
+        '.ec-thermo-clickable:hover { transform: translateY(-4px); }'
+        '.ec-thermo-clickable:hover .ec-thermo-body { box-shadow: 0 18px 34px rgba(15, 35, 45, 0.22) !important; }'
         '@media (max-width: 760px) { '
         '  .ec-thermo-grid { grid-template-columns: 1fr; gap: 22px; } '
         '  .ec-thermo-shell { padding: 20px 14px 18px 14px !important; border-radius: 24px !important; } '
@@ -857,6 +847,237 @@ def render_alertas_termometro_503020(
     return info
 
 
+def gerar_html_aviso_contas_hoje(info_hoje: dict) -> str:
+    """Gera o banner HTML de aviso de contas vencendo HOJE (não marcadas como pagas)."""
+    vence_hoje = info_hoje.get("vence_hoje") or []
+    atrasadas = info_hoje.get("atrasadas") or []
+    if not vence_hoje:
+        return ""
+
+    data_br = info_hoje.get("data_br", "")
+    qtd = len(vence_hoje)
+    total_hoje = sum(float(i.get("valor") or 0.0) for i in vence_hoje)
+    itens_txt = []
+    for it in vence_hoje[:5]:
+        v_f = _fmt_brl(it.get("valor", 0.0)) if float(it.get("valor") or 0.0) > 0 else "valor livre"
+        itens_txt.append(f"<b>{it['descricao']}</b> ({v_f})")
+    if qtd > 5:
+        itens_txt.append(f"<b>+{qtd - 5} conta(s)</b>")
+    resumo_itens = " • ".join(itens_txt)
+    total_html = f" — Total: <b style='color:#FFE28A;'>{_fmt_brl(total_hoje)}</b>" if total_hoje > 0 else ""
+    extra_atraso = ""
+    if atrasadas:
+        extra_atraso = (
+            f'<div style="font-size: 0.78rem; color: #FCA5A5; margin-top: 4px; font-weight: 700;">'
+            f'🔴 Atenção: você também possui {len(atrasadas)} conta(s) em atraso neste mês.'
+            f'</div>'
+        )
+
+    return (
+        '<div class="notranslate" translate="no" style="'
+        'background: linear-gradient(135deg, rgba(146, 64, 14, 0.94) 0%, rgba(92, 34, 8, 0.97) 100%); '
+        'border: 1.8px solid #FBBF24; border-left: 6px solid #F59E0B; '
+        'border-radius: 15px; padding: 12px 16px; margin: 4px 0 10px 0; '
+        'display: flex; align-items: center; gap: 14px; '
+        'box-shadow: 0 10px 26px rgba(217, 119, 6, 0.30);">'
+        '<div style="width: 42px; height: 42px; border-radius: 50%; flex-shrink: 0; '
+        'background: rgba(251, 191, 36, 0.24); border: 1.5px solid #FDE68A; '
+        'display: flex; align-items: center; justify-content: center; font-size: 1.35rem;">⏰</div>'
+        '<div style="flex: 1; min-width: 0;">'
+        f'<div style="font-size: 0.74rem; font-weight: 800; letter-spacing: 0.9px; text-transform: uppercase; color: #FDE68A;">'
+        f'LEMBRETE DE HOJE ({data_br}) • {qtd} CONTA(S) VENCENDO HOJE SEM PAGAMENTO</div>'
+        f'<div style="font-size: 0.90rem; color: #FFFFFF; margin-top: 3px; line-height: 1.4;">'
+        f'{resumo_itens}{total_html}</div>'
+        f'{extra_atraso}'
+        '</div>'
+        '</div>'
+    )
+
+
+def render_aviso_contas_vencendo_hoje(
+    info_hoje: dict,
+    nav_state_key: str,
+    menu_atual: str = "",
+    key_prefix: str = "aviso_hoje",
+    on_dar_baixa_todas=None,
+):
+    """
+    Exibe aviso por mensagem (banner + toast flutuante) quando houver conta vencendo hoje
+    ainda não marcada como paga, com atalho direto para Lembretes ou baixa rápida.
+    """
+    vence_hoje = info_hoje.get("vence_hoje") or []
+    if not vence_hoje:
+        return
+
+    data_br = info_hoje.get("data_br", "")
+    ids_sig = ",".join(str(i["id"]) for i in vence_hoje)
+    chave_disp = f"_disp_aviso_hoje_{key_prefix}"
+    chave_toast = f"_toast_aviso_hoje_{key_prefix}"
+
+    if st.session_state.get(chave_toast) != f"{data_br}|{ids_sig}":
+        st.session_state[chave_toast] = f"{data_br}|{ids_sig}"
+        nomes_t = ", ".join(i["descricao"] for i in vence_hoje[:3])
+        if len(vence_hoje) > 3:
+            nomes_t += f" (+{len(vence_hoje) - 3})"
+        st.toast(f"⏰ Lembrete ({data_br}): {len(vence_hoje)} conta(s) vencendo HOJE — {nomes_t}", icon="🔔")
+
+    if st.session_state.get(chave_disp) == f"{data_br}|{ids_sig}":
+        return
+
+    st.html(gerar_html_aviso_contas_hoje(info_hoje))
+
+    em_lembretes = ("Lembretes" in str(menu_atual) or "Anotações" in str(menu_atual))
+    c_av1, c_av2, c_av3 = st.columns([1.45, 1.35, 1.0])
+    if not em_lembretes:
+        with c_av1:
+            if st.button("📝 Abrir Lembretes & Dar Baixa", key=f"{key_prefix}_ir_lemb", type="primary", use_container_width=True):
+                st.session_state[nav_state_key] = "📝 Lembretes & Anotações"
+                st.rerun()
+    if on_dar_baixa_todas is not None:
+        with (c_av1 if em_lembretes else c_av2):
+            if st.button("✅ Marcar Todas de Hoje como Pagas", key=f"{key_prefix}_pagar_hoje", use_container_width=True):
+                for it_h in vence_hoje:
+                    on_dar_baixa_todas(it_h)
+                st.toast("🎉 Contas de hoje marcadas como Pagas!")
+                st.rerun()
+    with c_av3:
+        if st.button("🔕 Ocultar aviso", key=f"{key_prefix}_ocultar", use_container_width=True):
+            st.session_state[chave_disp] = f"{data_br}|{ids_sig}"
+            st.rerun()
+
+
+def render_prompt_incluir_lembrete_nos_lancamentos(
+    queue_key: str,
+    subcategorias_despesas: list,
+    mapa_503020: dict,
+    fn_inferir_subcat,
+    fn_salvar_lancamento,
+    key_prefix: str = "promp_lemb",
+):
+    """
+    Abre um POP-UP modal centralizado (@st.dialog) sempre que o usuário marcar uma conta
+    como Paga nos Lembretes, perguntando com botões Sim / Não se deseja incluí-la nos
+    Lançamentos Financeiros (Extrato & Termômetro 50/30/20).
+    """
+    from datetime import date as _dt_date
+    import uuid as _uuid_l
+
+    fila = st.session_state.get(queue_key) or []
+    if not fila:
+        return
+
+    item_atual = fila[0]
+    id_atual = item_atual.get("id", 0)
+    chave_expand = f"_expand_{key_prefix}_{id_atual}"
+
+    def _descartar_ao_fechar():
+        f_cur = list(st.session_state.get(queue_key) or [])
+        if f_cur:
+            f_cur.pop(0)
+        st.session_state[queue_key] = f_cur
+        st.session_state.pop(chave_expand, None)
+
+    @st.dialog(
+        "💸 Incluir nos Lançamentos Financeiros?",
+        width="small",
+        dismissible=True,
+        on_dismiss=_descartar_ao_fechar,
+    )
+    def _popup_incluir_despesa():
+        f_agora = list(st.session_state.get(queue_key) or [])
+        if not f_agora:
+            st.rerun()
+            return
+        it = f_agora[0]
+        restantes = len(f_agora) - 1
+        desc_item = str(it.get("descricao") or "").strip()
+        val_item = float(it.get("valor") or 0.0)
+        obs_item = str(it.get("observacao") or "").strip()
+        val_fmt = _fmt_brl(val_item) if val_item > 0 else "valor a informar"
+        extra_fila = f" • (+{restantes} na fila)" if restantes > 0 else ""
+
+        st.html(
+            '<div class="notranslate" translate="no" style="'
+            'background: linear-gradient(135deg, #0D3542 0%, #071F28 100%); '
+            'border: 1.5px solid #FFD86B; border-left: 5px solid #10B981; '
+            'border-radius: 14px; padding: 14px 16px; margin-bottom: 14px;">'
+            f'<div style="font-size: 0.72rem; font-weight: 800; letter-spacing: 0.9px; text-transform: uppercase; color: #6EE7B7;">'
+            f'✅ CONTA MARCADA COMO PAGA{extra_fila}</div>'
+            f'<div style="font-size: 1.05rem; font-weight: 800; color: #FFFFFF; margin-top: 5px; line-height: 1.35;">'
+            f'Você quer incluir <span style="color:#FFE28A;">"{desc_item}"</span> ({val_fmt}) nos Lançamentos Financeiros?</div>'
+            '<div style="font-size: 0.82rem; color: #CBD5E1; margin-top: 5px;">'
+            'Ao clicar em <b>Sim</b>, ela entra como <b>Despesa Paga</b> no seu Extrato e atualiza o Termômetro 50/30/20.</div>'
+            '</div>'
+        )
+
+        if not st.session_state.get(chave_expand, False):
+            c_sim, c_nao = st.columns(2, gap="medium")
+            with c_sim:
+                if st.button("✅ Sim", key=f"{key_prefix}_pop_sim_{id_atual}", type="primary", use_container_width=True):
+                    st.session_state[chave_expand] = True
+                    st.rerun()
+            with c_nao:
+                if st.button("✖️ Não", key=f"{key_prefix}_pop_nao_{id_atual}", use_container_width=True):
+                    f_agora.pop(0)
+                    st.session_state[queue_key] = f_agora
+                    st.session_state.pop(chave_expand, None)
+                    st.rerun()
+            if restantes > 0:
+                if st.button(f"✖️ Não incluir nenhuma ({restantes + 1} contas)", key=f"{key_prefix}_pop_nao_todas_{id_atual}", use_container_width=True):
+                    st.session_state[queue_key] = []
+                    st.session_state.pop(chave_expand, None)
+                    st.rerun()
+        else:
+            sub_sug = fn_inferir_subcat(f"{desc_item} {obs_item}", "Despesa", "")
+            idx_sub = subcategorias_despesas.index(sub_sug) if sub_sug in subcategorias_despesas else 0
+            with st.form(f"form_pop_incluir_{key_prefix}_{id_atual}"):
+                in_desc = st.text_input("Descrição do Lançamento:", value=desc_item)
+                fc1, fc2 = st.columns(2)
+                with fc1:
+                    in_val = st.number_input("Valor Pago (R$):", min_value=0.0, value=float(val_item), step=10.0, format="%.2f")
+                with fc2:
+                    in_dt = st.date_input("Data do Pagamento:", value=_dt_date.today())
+                in_sub = st.selectbox("Categoria com Ícone:", subcategorias_despesas, index=idx_sub)
+                in_banco = st.text_input("Conta / Banco:", value="Itaú")
+
+                b_conf, b_canc = st.columns(2)
+                with b_conf:
+                    ok_incluir = st.form_submit_button("💾 Confirmar e Salvar", type="primary", use_container_width=True)
+                with b_canc:
+                    canc_incluir = st.form_submit_button("✖️ Cancelar", use_container_width=True)
+
+                if ok_incluir:
+                    if not in_desc.strip() or in_val <= 0:
+                        st.warning("⚠️ Informe uma descrição e um valor maior que R$ 0,00.")
+                    else:
+                        cat_50 = mapa_503020.get(in_sub, "Necessidade (50%)")
+                        ded_flag = 1 if ("Saúde" in in_sub or "Educação" in in_sub) else 0
+                        dt_iso = in_dt.strftime("%Y-%m-%d")
+                        prot = f"LEMB-{str(_uuid_l.uuid4())[:6].upper()}"
+                        fn_salvar_lancamento(
+                            descricao=in_desc.strip(),
+                            valor=float(in_val),
+                            data_iso=dt_iso,
+                            categoria_503020=cat_50,
+                            subcategoria=in_sub,
+                            banco=in_banco.strip() or "Itaú",
+                            protocolo=prot,
+                            dedutivel=ded_flag,
+                        )
+                        f_agora.pop(0)
+                        st.session_state[queue_key] = f_agora
+                        st.session_state.pop(chave_expand, None)
+                        st.toast(f"💸 '{in_desc.strip()}' ({_fmt_brl(in_val)}) incluída nos Lançamentos!", icon="✅")
+                        st.rerun()
+                elif canc_incluir:
+                    f_agora.pop(0)
+                    st.session_state[queue_key] = f_agora
+                    st.session_state.pop(chave_expand, None)
+                    st.rerun()
+
+    _popup_incluir_despesa()
+
+
 def render_termometro_3_caixinhas(
     necessidades: float,
     desejos: float,
@@ -866,8 +1087,16 @@ def render_termometro_3_caixinhas(
     logo_b64: str = "",
     renda_referencia: float = 0.0,
     mostrar_cabecalho_marca: bool = True,
+    on_revisar_categoria=None,
+    key_prefix: str = "ec_th",
 ):
-    """Renderiza o componente visual dos 3 Termômetros da Regra 50/30/20 via st.html."""
+    """
+    Renderiza o componente visual dos 3 Termômetros da Regra 50/30/20 via st.html.
+    Quando on_revisar_categoria(categoria_503020) é informado, clicar em qualquer um
+    dos 3 termômetros (ou nos botões de revisão logo abaixo) leva direto para a tela
+    Editar Lançamentos já filtrada naquela caixinha!
+    """
+    clicavel = on_revisar_categoria is not None
     st.html(
         gerar_html_termometro_3_caixinhas(
             necessidades=necessidades,
@@ -878,7 +1107,51 @@ def render_termometro_3_caixinhas(
             logo_b64=logo_b64,
             renda_referencia=renda_referencia,
             mostrar_cabecalho_marca=mostrar_cabecalho_marca,
+            clicavel=clicavel,
+            card_id_prefix=key_prefix,
         )
     )
+    if clicavel:
+        st.html(
+            f"""<style>
+            .st-key-{key_prefix}_btn_nec button {{ background: linear-gradient(135deg, #114B5F, #0A303E) !important; color: #FFFFFF !important; border: 1.5px solid #2A7B96 !important; border-radius: 12px !important; font-weight: 800 !important; }}
+            .st-key-{key_prefix}_btn_des button {{ background: linear-gradient(135deg, #6B1D4A, #4A1032) !important; color: #FFFFFF !important; border: 1.5px solid #9C326F !important; border-radius: 12px !important; font-weight: 800 !important; }}
+            .st-key-{key_prefix}_btn_inv button {{ background: linear-gradient(135deg, #B58D46, #8C682A) !important; color: #FFFFFF !important; border: 1.5px solid #D8B46E !important; border-radius: 12px !important; font-weight: 800 !important; }}
+            </style>"""
+        )
+        ct1, ct2, ct3 = st.columns(3, gap="medium")
+        with ct1:
+            if st.button("🔍 Revisar Essencial (50%)", key=f"{key_prefix}_btn_nec", use_container_width=True):
+                on_revisar_categoria("Necessidade (50%)")
+        with ct2:
+            if st.button("🔍 Revisar Estilo de vida (30%)", key=f"{key_prefix}_btn_des", use_container_width=True):
+                on_revisar_categoria("Desejo (30%)")
+        with ct3:
+            if st.button("🔍 Revisar Futuro (20%)", key=f"{key_prefix}_btn_inv", use_container_width=True):
+                on_revisar_categoria("Investimento (20%)")
+
+        import streamlit.components.v1 as _comp_th_clk
+        _comp_th_clk.html(
+            f"""
+            <script>
+            (function(){{
+                function vincular(){{
+                    var doc = window.parent.document;
+                    ["nec","des","inv"].forEach(function(u){{
+                        var card = doc.getElementById("{key_prefix}_" + u);
+                        if(!card || card.dataset.thBound === "1") return;
+                        card.dataset.thBound = "1";
+                        card.addEventListener("click", function(){{
+                            var btn = doc.querySelector('.st-key-{key_prefix}_btn_' + u + ' button');
+                            if(btn) btn.click();
+                        }});
+                    }});
+                }}
+                [0, 120, 350].forEach(function(t){{ setTimeout(vincular, t); }});
+            }})();
+            </script>
+            """,
+            height=0,
+        )
 
 

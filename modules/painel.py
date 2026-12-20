@@ -110,7 +110,7 @@ def render_painel_principal(user_id, nome_usuario="", manu_face_b64=""):
                 </div>
             </div>
             """, unsafe_allow_html=True)
-            if st.button("✍️ Ir para Lançamentos & 3 Caixinhas", type="primary", use_container_width=True, key="btn_bv_ir_lanc"):
+            if st.button("✍️ Ir para Lançamentos", type="primary", use_container_width=True, key="btn_bv_ir_lanc"):
                 st.session_state["nav_redirect_menu"] = "✍️ Lançamentos"
                 st.rerun()
 
@@ -167,14 +167,14 @@ def render_painel_principal(user_id, nome_usuario="", manu_face_b64=""):
             # Transporta o resultado dos meses anteriores do ano
             df_anteriores = df[(df['data_pagamento'].dt.year == ano_selecionado) & (df['data_pagamento'].dt.month < mes_selecionado)]
             rec_ant = df_anteriores[df_anteriores['tipo'].isin(['Receita', 'Outras Receitas', 'Resgate de Investimento']) & (~df_anteriores['banco'].astype(str).str.contains('Cartão', case=False, na=False))]['valor'].sum()
-            estornos_ant = df_anteriores[(df_anteriores['tipo'] == 'Receita') & (df_anteriores['banco'].astype(str).str.contains('Cartão', case=False, na=False))]['valor'].sum()
+            estornos_ant = df_anteriores[(df_anteriores['tipo'].isin(['Receita', 'Outras Receitas'])) & (df_anteriores['banco'].astype(str).str.contains('Cartão', case=False, na=False))]['valor'].sum()
             desp_ant = df_anteriores[(df_anteriores['tipo'] == 'Despesa') & (df_anteriores['categoria_503020'] != CATEGORIA_SEM_CLASSIFICACAO)]['valor'].sum() - estornos_ant
             saldo_acum_anterior = rec_ant - desp_ant
             saldo_inicial_periodo = saldo_inicial_ano + saldo_acum_anterior
         
         # --- MÉTRICAS ---
         df_mes_sem_cartao_rec = df_mes[~df_mes['banco'].astype(str).str.contains('Cartão', case=False, na=False)]
-        estornos_mes_cartao = df_mes[(df_mes['tipo'] == 'Receita') & (df_mes['banco'].astype(str).str.contains('Cartão', case=False, na=False))]['valor'].sum()
+        estornos_mes_cartao = df_mes[(df_mes['tipo'].isin(['Receita', 'Outras Receitas'])) & (df_mes['banco'].astype(str).str.contains('Cartão', case=False, na=False))]['valor'].sum()
         receitas = df_mes_sem_cartao_rec[df_mes_sem_cartao_rec['tipo'] == 'Receita']['valor'].sum()
         outras_receitas = df_mes_sem_cartao_rec[df_mes_sem_cartao_rec['tipo'] == 'Outras Receitas']['valor'].sum()
         resgates = df_mes_sem_cartao_rec[df_mes_sem_cartao_rec['tipo'] == 'Resgate de Investimento']['valor'].sum()
