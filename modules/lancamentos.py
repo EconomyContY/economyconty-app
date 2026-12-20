@@ -825,25 +825,27 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                     st.error(f"Erro ao interpretar o texto colado: {e}")
 
         if df_csv_raw is not None and not df_csv_raw.empty:
-            col_data = None
-            col_desc = None
-            col_valor = None
-            
-            for col in df_csv_raw.columns:
-                c_clean = str(col).strip().lower()
-                if any(k in c_clean for k in ['data', 'dt']):
-                    if col_data is None: col_data = col
-                elif any(k in c_clean for k in ['lan', 'desc', 'hist', 'origem/destino']):
-                    if col_desc is None: col_desc = col
-                elif any(k in c_clean for k in ['valor', 'val', 'r$', 'quantia', 'saída', 'debito', 'entrada', 'credito']):
-                    if col_valor is None: col_valor = col
-                    
-            if not col_data or not col_desc or not col_valor:
+            cols_det = database.detectar_colunas_extrato(df_csv_raw)
+            col_data = cols_det["col_data"]
+            col_desc = cols_det["col_desc"]
+            col_valor = cols_det["col_valor"]
+            col_credito = cols_det["col_credito"]
+            col_debito = cols_det["col_debito"]
+            col_natureza = cols_det["col_natureza"]
+            tem_duas_colunas_val = (col_credito is not None and col_debito is not None)
+
+            if not col_data or not col_desc or (not col_valor and not tem_duas_colunas_val):
                 st.warning("Selecione as colunas correspondentes para prosseguir:")
                 sc1, sc2, sc3 = st.columns(3)
                 col_data = sc1.selectbox("Coluna da Data:", df_csv_raw.columns, index=0 if col_data is None else df_csv_raw.columns.get_loc(col_data))
                 col_desc = sc2.selectbox("Coluna da Descrição:", df_csv_raw.columns, index=min(1, len(df_csv_raw.columns)-1) if col_desc is None else df_csv_raw.columns.get_loc(col_desc))
                 col_valor = sc3.selectbox("Coluna do Valor:", df_csv_raw.columns, index=len(df_csv_raw.columns)-1 if col_valor is None else df_csv_raw.columns.get_loc(col_valor))
+                tem_duas_colunas_val = False
+
+            if tem_duas_colunas_val:
+                st.info(f"📊 Extrato com colunas separadas detectado: **Crédito/Entrada** (`{col_credito}`) e **Débito/Saída** (`{col_debito}`).")
+            elif col_natureza is not None:
+                st.info(f"📊 Coluna de natureza detectada automaticamente: **`{col_natureza}`** (Crédito/Débito ou Entrada/Saída).")
                 
             def categorizar_despesa(desc):
                 d = str(desc).upper()
@@ -877,42 +879,27 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                 du = str(desc).upper()
                 if any(k in du for k in ["COR RESGATE TD.", "DI RESGATE CDB", "RESGATE CDB DI", "RESGATE"]):
                     return "Resgate de Investimento", "Investimento (20%)", 0
-                if any(k in du for k in ["PGTO INSS", "TED 104.0630.EMANUELA", "SALARIO", "SALÁRIO", "REMUNERACAO", "PROVENTO"]):
+                if any(k in du for k in ["PGTO INSS", "TED 104.0630.EMANUELA", "SALARIO", "SALÁRIO", "REMUNERACAO", "REMUNERAÇÃO", "PROVENTO", "PRO-LABORE", "PRÓ-LABORE", "BENEFICIO", "BENEFÍCIO", "APOSENTADORIA"]):
                     return "Receita", "Renda (Não se aplica)", (1 if "INSS" in du else 0)
                 return "Outras Receitas", "Renda (Não se aplica)", 0
 
-            def _parse_valor_com_sinal(val_raw):
-                if pd.isna(val_raw):
-                    return None
-                if isinstance(val_raw, (int, float)):
-                    return float(val_raw)
-                v_str = str(val_raw).strip().replace('R$', '').replace(' ', '')
-                negativo = ('-' in v_str) or ('(' in v_str and ')' in v_str) or v_str.upper().endswith('D')
-                v_clean = v_str.replace('-', '').replace('+', '').replace('(', '').replace(')', '').replace('D', '').replace('C', '').strip()
-                if ',' in v_clean and '.' in v_clean:
-                    v_clean = v_clean.replace('.', '').replace(',', '.')
-                elif ',' in v_clean:
-                    v_clean = v_clean.replace(',', '.')
-                try:
-                    val_f = float(v_clean)
-                    return -val_f if negativo else val_f
-                except Exception:
-                    return None
-
             sinais_lidos = []
+            marcadores_lidos = []
             descricoes_lidas = []
-            for _, r_chk in df_csv_raw.iterrows():
-                vs = _parse_valor_com_sinal(r_chk.get(col_valor))
-                if vs is not None and abs(vs) > 0:
-                    sinais_lidos.append(vs)
-                    descricoes_lidas.append(str(r_chk.get(col_desc, '')).upper())
+            if not tem_duas_colunas_val:
+                for _, r_chk in df_csv_raw.iterrows():
+                    vs, mk = database.parse_valor_bancario(r_chk.get(col_valor))
+                    if vs is not None and abs(vs) > 0:
+                        sinais_lidos.append(vs)
+                        if mk:
+                            marcadores_lidos.append(mk)
+                        descricoes_lidas.append(str(r_chk.get(col_desc, '')).upper())
 
             tem_negativos = any(v < 0 for v in sinais_lidos)
-            qtd_indicios_entrada = sum(
-                1 for d in descricoes_lidas
-                if any(k in d for k in ["REND PAGO APLIC", "PGTO INSS", "TED 104.0630.EMANUELA", "COR RESGATE", "RESGATE CDB", "SALARIO", "PIX RECEBIDO"])
-            )
-            arquivo_parece_entradas = (not tem_negativos) and (qtd_indicios_entrada >= 1)
+            tem_positivos = any(v > 0 for v in sinais_lidos)
+            tem_sinal_explicito = tem_duas_colunas_val or (col_natureza is not None) or tem_negativos or ('C' in marcadores_lidos)
+            qtd_indicios_entrada = sum(1 for d in descricoes_lidas if database.eh_descricao_entrada_extrato(d))
+            arquivo_parece_entradas = (not tem_sinal_explicito) and len(descricoes_lidas) > 0 and (qtd_indicios_entrada >= max(1, int(len(descricoes_lidas) * 0.6)))
 
             df_atual_db = listar_lancamentos()
             linhas_import = []
@@ -924,10 +911,24 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                     continue
                 if any(k in desc_raw.upper() for k in ["SALDO", "TOTAL DISPONIVEL", "TOTAL DISPONÍVEL", "LANÇAMENTOS FUTUROS", "LANCAMENTOS FUTUROS"]):
                     continue
-                    
-                val_signed = _parse_valor_com_sinal(r[col_valor])
-                if val_signed is None or abs(val_signed) <= 0:
-                    continue
+
+                eh_entrada_col_sep = None
+                marcador_val = None
+                if tem_duas_colunas_val:
+                    v_cred, _ = database.parse_valor_bancario(r.get(col_credito))
+                    v_deb, _ = database.parse_valor_bancario(r.get(col_debito))
+                    if v_cred is not None and abs(v_cred) > 0 and (v_deb is None or abs(v_deb) == 0):
+                        val_signed = abs(v_cred)
+                        eh_entrada_col_sep = True
+                    elif v_deb is not None and abs(v_deb) > 0:
+                        val_signed = -abs(v_deb)
+                        eh_entrada_col_sep = False
+                    else:
+                        continue
+                else:
+                    val_signed, marcador_val = database.parse_valor_bancario(r.get(col_valor))
+                    if val_signed is None or abs(val_signed) <= 0:
+                        continue
                 val_num = abs(val_signed)
                     
                 dt_raw = str(r[col_data]).split(' ')[0].strip()
@@ -943,22 +944,25 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                 except Exception:
                     dt_iso = dt_raw
 
-                du = desc_raw.upper()
-                eh_palavra_entrada = any(k in du for k in [
-                    "REND PAGO APLIC", "PGTO INSS", "TED 104.0630.EMANUELA", "COR RESGATE",
-                    "DI RESGATE CDB", "RESGATE CDB DI", "SALARIO", "SALÁRIO", "PIX RECEBIDO", "TED RECEBIDA"
-                ])
+                eh_palavra_entrada = database.eh_descricao_entrada_extrato(desc_raw)
+                nat_col = database.interpretar_natureza_coluna(r.get(col_natureza)) if col_natureza is not None else None
 
                 if "📥 Extrato de Entradas" in modo_natureza_csv:
                     eh_entrada = True
                 elif "📤 Extrato de Saídas" in modo_natureza_csv:
                     eh_entrada = False
                 else:
-                    if val_signed < 0:
+                    if eh_entrada_col_sep is not None:
+                        eh_entrada = eh_entrada_col_sep
+                    elif nat_col is not None:
+                        eh_entrada = nat_col
+                    elif marcador_val == "C":
+                        eh_entrada = True
+                    elif marcador_val in ("D", "-") or val_signed < 0:
                         eh_entrada = False
                     elif tem_negativos and val_signed > 0:
                         eh_entrada = True
-                    elif arquivo_parece_entradas or eh_palavra_entrada:
+                    elif eh_palavra_entrada or arquivo_parece_entradas:
                         eh_entrada = True
                     else:
                         eh_entrada = False
@@ -979,23 +983,40 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                     if regra_ap_csv:
                         modo_auto_csv = "🔄 Detectar Automaticamente" in modo_natureza_csv
                         tp_reg = regra_ap_csv.get("tipo") or tipo_sug
-                        if modo_auto_csv or ((tp_reg == "Despesa") == (tipo_sug == "Despesa")):
+                        # Nunca sobrescreve natureza confirmada por sinal explícito do banco (+/- ou Crédito/Débito)
+                        sinal_confirmado = (eh_entrada_col_sep is not None) or (nat_col is not None) or (marcador_val in ("C", "D", "-")) or (tem_negativos and val_signed != 0)
+                        mesma_nat = (database.eh_natureza_entrada(tp_reg) == database.eh_natureza_entrada(tipo_sug))
+                        if mesma_nat or (modo_auto_csv and not sinal_confirmado):
                             tipo_sug = tp_reg
                             sub_sug = regra_ap_csv.get("subcategoria") or sub_sug
                             cat_sug = regra_ap_csv.get("categoria_503020") or cat_sug
                             qtd_regras_aplicadas_csv += 1
 
                 duplicado = False
+                acao_item = "🆕 Novo"
+                id_existente_corr = 0
                 if not df_atual_db.empty:
                     ja_tem = df_atual_db[
-                        (df_atual_db['descricao'] == desc_raw) &
+                        (df_atual_db['descricao'].astype(str).str.strip() == desc_raw) &
                         (abs(df_atual_db['valor'] - val_num) < 0.01) &
-                        (df_atual_db['data_vencimento'] == dt_iso)
+                        (df_atual_db['data_vencimento'].astype(str).str[:10] == dt_iso[:10])
                     ]
                     if not ja_tem.empty:
-                        duplicado = True
+                        # Verifica se já existe com a MESMA natureza ou com natureza OPOSTA (ex.: salvo como Despesa mas é Receita)
+                        eh_ent_agora = database.eh_natureza_entrada(tipo_sug)
+                        mesma_nat_db = ja_tem[ja_tem['tipo'].apply(database.eh_natureza_entrada) == eh_ent_agora]
+                        if not mesma_nat_db.empty:
+                            duplicado = True
+                            acao_item = "⏭️ Já existe"
+                        else:
+                            # Existe no banco com natureza oposta: permite CORRIGIR o tipo sem duplicar!
+                            row_oposta = ja_tem.iloc[0]
+                            id_existente_corr = int(row_oposta['id'])
+                            duplicado = False
+                            acao_item = f"🔄 Corrigir ({row_oposta['tipo']} ➔ {tipo_sug})"
                 
                 linhas_import.append({
+                    "Ação": acao_item,
                     "Data": dt_iso,
                     "Tipo": tipo_sug,
                     "Descrição": desc_raw,
@@ -1005,7 +1026,8 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                     "Tributável IRPF": bool(trib_sug),
                     "Dedutível IRPF": bool(ded_sug),
                     "Banco": csv_banco,
-                    "Duplicado": duplicado
+                    "Duplicado": duplicado,
+                    "_id_corrigir": id_existente_corr,
                 })
                 
             if len(linhas_import) > 0:
@@ -1015,25 +1037,50 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                 
                 df_para_salvar = df_imp_final[~df_imp_final['Duplicado']].copy() if ignorar_dupl else df_imp_final.copy()
                 df_para_salvar['Data'] = pd.to_datetime(df_para_salvar['Data'], errors='coerce').dt.date.fillna(pd.Timestamp.now().date())
-                qtd_novos = len(df_para_salvar)
+                qtd_novos = int((df_para_salvar['_id_corrigir'] == 0).sum())
+                qtd_corrigir = int((df_para_salvar['_id_corrigir'] > 0).sum())
+                qtd_processar = len(df_para_salvar)
                 total_entradas_csv = df_para_salvar[df_para_salvar['Tipo'] != 'Despesa']['Valor (R$)'].sum()
                 total_saidas_csv = df_para_salvar[df_para_salvar['Tipo'] == 'Despesa']['Valor (R$)'].sum()
                 
                 st.markdown("---")
+                if (not tem_sinal_explicito) and ("🔄 Detectar Automaticamente" in modo_natureza_csv):
+                    st.warning(
+                        "⚠️ **Atenção ao formato deste extrato:** este arquivo não possui sinal negativo (`-`) nas saídas nem colunas separadas de Crédito/Débito. "
+                        "Confira a coluna **Tipo ✏️** abaixo ou selecione acima **📥 Extrato de Entradas** / **📤 Extrato de Saídas** se este arquivo for só de um tipo."
+                    )
+                if qtd_corrigir > 0:
+                    st.info(
+                        f"🔄 **Correção inteligente ativada:** **{qtd_corrigir}** lançamento(s) já estavam salvos no seu extrato com o tipo inverso (ex.: gravados como *Despesa* quando eram *Receita*). "
+                        "Ao clicar em **Confirmar e Salvar**, o sistema vai **corrigir o Tipo** deles automaticamente — sem duplicar!"
+                    )
+
                 mc1, mc2, mc3, mc4 = st.columns(4)
                 mc1.metric("Lançamentos Encontrados", f"{qtd_total} itens")
-                mc2.metric("Itens Novos a Importar", f"{qtd_novos} itens", delta=f"-{qtd_duplicados} já existentes" if qtd_duplicados > 0 else "0 duplicados", delta_color="inverse" if qtd_duplicados > 0 else "normal")
-                mc3.metric("📥 Total de Entradas (Novas)", f"R$ {total_entradas_csv:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
-                mc4.metric("📤 Total de Despesas (Novas)", f"R$ {total_saidas_csv:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
+                mc2.metric(
+                    "Itens a Salvar / Corrigir",
+                    f"{qtd_processar} itens",
+                    delta=f"🔄 {qtd_corrigir} correção(ões)" if qtd_corrigir > 0 else (f"-{qtd_duplicados} já existentes" if qtd_duplicados > 0 else "0 duplicados"),
+                    delta_color="normal" if qtd_corrigir > 0 else ("inverse" if qtd_duplicados > 0 else "normal"),
+                )
+                mc3.metric("📥 Total de Entradas", f"R$ {total_entradas_csv:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
+                mc4.metric("📤 Total de Despesas", f"R$ {total_saidas_csv:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
                 
                 st.write("##### 📋 Prévia e Ajuste de Tipo e Categorias:")
                 if qtd_regras_aplicadas_csv > 0:
                     st.success(f"🧠 **Memória Inteligente ativa:** **{qtd_regras_aplicadas_csv}** lançamento(s) deste extrato foram reconhecidos e classificados automaticamente pelas suas regras aprendidas!")
                 st.caption("Confira abaixo! Você pode alterar o **Tipo (Receita / Outras Receitas / Despesa)**, o **Ícone da Categoria** ou a **Regra 50/30/20** antes de confirmar:")
+
+                import hashlib as _hl_csv
+                _sig_csv = _hl_csv.md5(
+                    f"{modo_natureza_csv}|{len(df_para_salvar)}|{total_entradas_csv:.2f}|{total_saidas_csv:.2f}|{qtd_corrigir}".encode("utf-8")
+                ).hexdigest()[:10]
                 
                 df_editavel = st.data_editor(
                     df_para_salvar,
+                    column_order=["Ação", "Data", "Tipo", "Descrição", "Valor (R$)", "Subcategoria", "Categoria", "Tributável IRPF", "Dedutível IRPF", "Banco", "Duplicado"],
                     column_config={
+                        "Ação": st.column_config.TextColumn("Ação", disabled=True),
                         "Data": st.column_config.DateColumn("Data", format="DD/MM/YYYY"),
                         "Tipo": st.column_config.SelectboxColumn("Tipo ✏️", options=["Despesa", "Receita", "Outras Receitas", "Resgate de Investimento"], required=True),
                         "Descrição": st.column_config.TextColumn("Descrição", width="large"),
@@ -1047,17 +1094,23 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                     },
                     hide_index=True,
                     use_container_width=True,
-                    key=f"editor_csv_lote_{modo_natureza_csv[:6]}_{len(df_para_salvar)}"
+                    key=f"editor_csv_lote_{_sig_csv}"
                 )
                 
-                if qtd_novos == 0:
-                    st.info("ℹ️ Todos os lançamentos deste arquivo já constam no banco de dados!")
+                if qtd_processar == 0:
+                    st.info("ℹ️ Todos os lançamentos deste arquivo já constam no banco de dados com o mesmo tipo!")
                 else:
-                    if st.button(f"💾 Confirmar e Salvar {qtd_novos} Lançamento(s) no Extrato", type="primary", use_container_width=True):
+                    rot_btn_csv = (
+                        f"🔄 Corrigir {qtd_corrigir} e Salvar {qtd_novos} Novo(s) Lançamento(s)"
+                        if (qtd_corrigir > 0 and qtd_novos > 0)
+                        else (f"🔄 Confirmar e Corrigir Tipo de {qtd_corrigir} Lançamento(s)" if qtd_corrigir > 0 else f"💾 Confirmar e Salvar {qtd_novos} Lançamento(s) no Extrato")
+                    )
+                    if st.button(rot_btn_csv, type="primary", use_container_width=True):
                         pref_prot = "CSV-ENT" if total_entradas_csv > total_saidas_csv else "CSV-LOTE"
                         protocolo_lote = f"{pref_prot}-{str(uuid.uuid4())[:6].upper()}"
                         
                         salvos_cont = 0
+                        corrigidos_cont = 0
                         for idx_ci, row_item in df_editavel.iterrows():
                             dt_s = str(row_item['Data'])[:10]
                             tp_item = str(row_item['Tipo']).strip()
@@ -1069,20 +1122,26 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                                 sub_item = inferir_subcategoria_icone(str(row_item['Descrição']), tp_item, cat_item)
                             desc_item_c = str(row_item['Descrição']).strip()
                             val_item_c = float(row_item['Valor (R$)'])
-                            inserir_lancamento(
-                                tipo=tp_item,
-                                descricao=desc_item_c,
-                                valor=val_item_c,
-                                data_vencimento=dt_s,
-                                categoria_503020=cat_item,
-                                banco=str(row_item['Banco']).strip(),
-                                status=csv_status,
-                                protocolo=protocolo_lote,
-                                data_pagamento=dt_s,
-                                tributavel=1 if row_item.get('Tributável IRPF') else 0,
-                                dedutivel=1 if row_item.get('Dedutível IRPF') else 0,
-                                subcategoria=sub_item
-                            )
+                            id_corr = int(df_para_salvar.loc[idx_ci, '_id_corrigir']) if idx_ci in df_para_salvar.index else 0
+                            if id_corr > 0:
+                                database.atualizar_categoria_lancamento(user_id, id_corr, cat_item, sub_item, novo_tipo=tp_item)
+                                corrigidos_cont += 1
+                            else:
+                                inserir_lancamento(
+                                    tipo=tp_item,
+                                    descricao=desc_item_c,
+                                    valor=val_item_c,
+                                    data_vencimento=dt_s,
+                                    categoria_503020=cat_item,
+                                    banco=str(row_item['Banco']).strip(),
+                                    status=csv_status,
+                                    protocolo=protocolo_lote,
+                                    data_pagamento=dt_s,
+                                    tributavel=1 if row_item.get('Tributável IRPF') else 0,
+                                    dedutivel=1 if row_item.get('Dedutível IRPF') else 0,
+                                    subcategoria=sub_item
+                                )
+                                salvos_cont += 1
                             # Se o usuário editou a classificação na prévia do CSV, memoriza para os próximos
                             if idx_ci in df_para_salvar.index:
                                 orig_ci = df_para_salvar.loc[idx_ci]
@@ -1092,9 +1151,13 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                                     or cat_item != str(orig_ci['Categoria']).strip()
                                 ):
                                     database.aprender_regra_classificacao(user_id, desc_item_c, val_item_c, tp_item, sub_item, cat_item)
-                            salvos_cont += 1
                             
-                        st.success(f"🎉 **{salvos_cont} lançamento(s) salvo(s) com sucesso!** Protocolo do lote: `{protocolo_lote}`")
+                        partes_msg = []
+                        if salvos_cont > 0:
+                            partes_msg.append(f"**{salvos_cont} novo(s) salvo(s)** (Lote `{protocolo_lote}`)")
+                        if corrigidos_cont > 0:
+                            partes_msg.append(f"**{corrigidos_cont} tipo(s) corrigido(s) sem duplicar**")
+                        st.success("🎉 " + " e ".join(partes_msg) + " com sucesso!")
                         st.balloons()
                         st.rerun()
             else:

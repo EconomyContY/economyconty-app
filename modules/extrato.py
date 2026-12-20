@@ -138,7 +138,12 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
         with f_sub1:
             filtro_status = st.selectbox("Status:", ["Todos", "Pago", "Pendente"], index=0, key="filtro_extrato_status")
         with f_sub2:
-            filtro_tipo = st.selectbox("Tipo:", ["Todos", "Despesa", "Receita", "Outras Receitas", "Resgate de Investimento"], index=0, key="filtro_extrato_tipo")
+            filtro_tipo = st.selectbox(
+                "Tipo:",
+                ["Todos", "📥 Todas as Entradas", "Despesa", "Receita", "Outras Receitas", "Resgate de Investimento"],
+                index=0,
+                key="filtro_extrato_tipo"
+            )
         with f_sub3:
             opcoes_filtro_sub = ["Todas as Categorias"] + sorted(list(df['subcategoria'].dropna().unique())) if 'subcategoria' in df.columns else ["Todas as Categorias"]
             if st.session_state.get("filtro_extrato_subcat") not in opcoes_filtro_sub:
@@ -185,7 +190,9 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
         if filtro_status != "Todos":
             df_filtrado = df_filtrado[df_filtrado['status'] == filtro_status]
             
-        if filtro_tipo != "Todos":
+        if filtro_tipo == "📥 Todas as Entradas":
+            df_filtrado = df_filtrado[df_filtrado['tipo'].isin(['Receita', 'Outras Receitas', 'Resgate de Investimento'])]
+        elif filtro_tipo != "Todos":
             df_filtrado = df_filtrado[df_filtrado['tipo'] == filtro_tipo]
 
         if filtro_subcat != "Todas as Categorias" and 'subcategoria' in df_filtrado.columns:
@@ -244,6 +251,13 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
             
         if df_filtrado.empty:
             st.info(f"Nenhum lançamento encontrado para os filtros selecionados no período de **{dt_inicio.strftime('%d/%m/%Y')}** até **{dt_fim.strftime('%d/%m/%Y')}**.")
+            if filtro_tipo in ("Receita", "Outras Receitas", "Resgate de Investimento", "📥 Todas as Entradas"):
+                qtd_outros_tp = int(len(df[mask_data]))
+                if qtd_outros_tp > 0:
+                    st.caption(
+                        f"💡 **Dica:** existem **{qtd_outros_tp}** lançamento(s) neste período classificados em outro tipo (ex.: *Despesa*). "
+                        "Se um extrato de entradas entrou como Despesa, basta reimportar o arquivo em **📂 Importar Extrato Bancário** marcando **📥 Extrato de Entradas** que o sistema corrige o tipo automaticamente sem duplicar!"
+                    )
         else:
             # Opções de visualização da tabela
             top_t_col1, top_t_col2 = st.columns([2.6, 1.4], vertical_alignment="center")
@@ -439,7 +453,7 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                                 lista_upd.append((tipo_novo, cat_nova, sub_nova, status_novo, dt_pgto_nova, int(r['id'])))
                                 if mudou_classif:
                                     desc_orig = str(r['Descrição'])
-                                    val_orig = float(r['Valor']) if pd.notna(r['Valor']) else None
+                                    val_orig = database.parse_moeda_brl(r['Valor'])
                                     padrao_ap = database.aprender_regra_classificacao(
                                         user_id, desc_orig, val_orig, tipo_novo, sub_nova, cat_nova
                                     )

@@ -1764,3 +1764,180 @@ def reclassificar_semelhantes_por_regra(
     conn.commit()
     conn.close()
     return len(ids_atualizar)
+
+
+# ==============================================================================
+# UTILITÁRIOS DE PARSING E CLASSIFICAÇÃO INTELIGENTE DE EXTRATOS BANCÁRIOS
+# ==============================================================================
+PALAVRAS_ENTRADA_EXTRATO = (
+    "REND PAGO APLIC", "RENDIMENTO", "DIVIDENDO", "JUROS S/ CAPITAL", "JCP",
+    "PGTO INSS", "INSS BENEF", "BENEFICIO", "BENEFÍCIO", "APOSENTADORIA",
+    "TED 104.0630.EMANUELA", "SALARIO", "SALÁRIO", "PRO-LABORE", "PRÓ-LABORE",
+    "REMUNERACAO", "REMUNERAÇÃO", "PROVENTO", "FERIAS", "FÉRIAS", "13 SALARIO",
+    "COR RESGATE", "DI RESGATE CDB", "RESGATE CDB", "RESGATE TD", "RESGATE APLIC", "RESGATE",
+    "PIX RECEB", "PIX CRED", "PIX CRÉD", "RECEBIMENTO PIX", "TRANSF RECEB", "TRANSFERENCIA RECEB",
+    "TRANSFERÊNCIA RECEB", "TED RECEB", "DOC RECEB", "PAGAMENTO RECEB", "VALOR RECEB",
+    "DEPOSITO", "DEPÓSITO", "CREDITO EM CONTA", "CRÉDITO EM CONTA", "CRED TED", "CRED PIX",
+    "ESTORNO", "REEMBOLSO", "DEVOLUCAO", "DEVOLUÇÃO", "CASHBACK",
+)
+
+
+def eh_natureza_entrada(tipo_str: str) -> bool:
+    return str(tipo_str or "").strip() in ("Receita", "Outras Receitas", "Resgate de Investimento")
+
+
+def parse_moeda_brl(val_raw) -> float | None:
+    """Converte string monetária BR ('R$ 1.234,56') ou número para float positivo/com sinal."""
+    val_s, _ = parse_valor_bancario(val_raw)
+    return val_s
+
+
+def parse_valor_bancario(val_raw):
+    """
+    Interpreta valores de extratos bancários brasileiros (CSV/Excel/texto):
+    - Suporta hífen ASCII '-', Unicode minus '−' (\\u2212), en-dash '–', em-dash '—'
+    - Suporta parênteses contábeis '(120,50)'
+    - Suporta sufixo 'D'/'DB'/'DEB' (débito) e 'C'/'CR'/'CRED' (crédito)
+    - Remove espaços normais e non-breaking spaces (\\xa0)
+    Retorna (valor_com_sinal: float | None, marcador: str | None)
+    """
+    if val_raw is None or (isinstance(val_raw, float) and pd.isna(val_raw)):
+        return None, None
+    try:
+        if pd.isna(val_raw):
+            return None, None
+    except Exception:
+        pass
+    if isinstance(val_raw, (int, float, np.number)):
+        val_f = float(val_raw)
+        if np.isnan(val_f):
+            return None, None
+        marc = "-" if val_f < 0 else None
+        return val_f, marc
+
+    v_str = str(val_raw).replace("\xa0", " ").replace("\u200b", "").strip()
+    if not v_str or v_str.lower() in ("nan", "none", "-", "—", "–"):
+        return None, None
+    # Normaliza todos os sinais unicode de subtração para '-'
+    for dash in ("\u2212", "\u2013", "\u2014", "\u2012", "\u2010", "\u2011"):
+        v_str = v_str.replace(dash, "-")
+    v_up = v_str.upper().replace("R$", "").strip()
+
+    marcador = None
+    negativo = False
+    if re.search(r"(\bDEB\.?|\bDB|\sD|\dD)$", v_up):
+        negativo = True
+        marcador = "D"
+    elif re.search(r"(\bCRED\.?|\bCR|\sC|\dC)$", v_up):
+        negativo = False
+        marcador = "C"
+    elif "-" in v_up or ("(" in v_up and ")" in v_up):
+        negativo = True
+        marcador = "-"
+    elif "+" in v_up:
+        negativo = False
+        marcador = "+"
+
+    v_clean = re.sub(r"[^0-9,\.]", "", v_up)
+    if not v_clean:
+        return None, None
+    if "," in v_clean and "." in v_clean:
+        if v_clean.rfind(",") > v_clean.rfind("."):
+            v_clean = v_clean.replace(".", "").replace(",", ".")
+        else:
+            v_clean = v_clean.replace(",", "")
+    elif "," in v_clean:
+        v_clean = v_clean.replace(",", ".")
+    elif v_clean.count(".") > 1:
+        v_clean = v_clean.replace(".", "")
+
+    try:
+        val_f = abs(float(v_clean))
+        return (-val_f if negativo else val_f), marcador
+    except Exception:
+        return None, None
+
+
+def detectar_colunas_extrato(df_raw: pd.DataFrame) -> dict:
+    """
+    Detecta automaticamente colunas de Data, Descrição, Valor único,
+    colunas separadas de Crédito/Entrada e Débito/Saída, e coluna auxiliar de Natureza (C/D).
+    """
+    col_data = None
+    col_desc = None
+    col_valor = None
+    col_credito = None
+    col_debito = None
+    col_natureza = None
+
+    for col in df_raw.columns:
+        c = str(col).strip().lower()
+        c_sem_ac = (
+            c.replace("á", "a").replace("à", "a").replace("ã", "a").replace("â", "a")
+             .replace("é", "e").replace("ê", "e").replace("í", "i")
+             .replace("ó", "o").replace("ô", "o").replace("õ", "o")
+             .replace("ú", "u").replace("ç", "c")
+        )
+        if col_data is None and any(k in c_sem_ac for k in ("data", "dt")):
+            col_data = col
+            continue
+        if col_desc is None and any(k in c_sem_ac for k in ("lancamento", "lan", "descri", "hist", "origem/destino", "estabelecimento", "memorando", "detalhe")):
+            col_desc = col
+            continue
+        if col_credito is None and any(k in c_sem_ac for k in ("credito", "entrada", "receita")) and not any(k in c_sem_ac for k in ("debito", "saida", "despesa")):
+            col_credito = col
+            continue
+        if col_debito is None and any(k in c_sem_ac for k in ("debito", "saida", "despesa")) and not any(k in c_sem_ac for k in ("credito", "entrada", "receita")):
+            col_debito = col
+            continue
+        if col_natureza is None and any(k in c_sem_ac for k in ("tipo", "natureza", "d/c", "c/d", "dc", "operacao", "movimentacao", "sinal")):
+            # Só considera coluna de natureza se ela NÃO for majoritariamente numérica
+            amostra = df_raw[col].dropna().astype(str).head(15).tolist()
+            if amostra and any(any(ch.isalpha() for ch in s) for s in amostra):
+                col_natureza = col
+                continue
+        if col_valor is None and any(k in c_sem_ac for k in ("valor", "val", "r$", "quantia", "montante", "amount")):
+            col_valor = col
+
+    # Se encontrou só col_credito ou só col_debito e nenhuma col_valor, usa a existente como col_valor
+    if col_valor is None and not (col_credito is not None and col_debito is not None):
+        col_valor = col_credito or col_debito
+        col_credito = None
+        col_debito = None
+
+    return {
+        "col_data": col_data,
+        "col_desc": col_desc,
+        "col_valor": col_valor,
+        "col_credito": col_credito,
+        "col_debito": col_debito,
+        "col_natureza": col_natureza,
+    }
+
+
+def interpretar_natureza_coluna(val_nat) -> bool | None:
+    """Interpreta valor de uma coluna auxiliar Tipo/Natureza/D-C. True=Entrada, False=Saída, None=Indefinido."""
+    if val_nat is None:
+        return None
+    s = str(val_nat).strip().upper()
+    if not s or s == "NAN":
+        return None
+    s_clean = (
+        s.replace("Á", "A").replace("Ã", "A").replace("É", "E")
+         .replace("Í", "I").replace("Ó", "O").replace("Ú", "U").replace("Ç", "C")
+    )
+    if s_clean in ("C", "CR", "+", "CRED", "CREDITO", "ENTRADA", "RECEITA", "E", "IN"):
+        return True
+    if s_clean in ("D", "DB", "-", "DEB", "DEBITO", "SAIDA", "DESPESA", "S", "OUT"):
+        return False
+    if any(k in s_clean for k in ("CREDITO", "ENTRADA", "RECEITA", "RECEB")):
+        return True
+    if any(k in s_clean for k in ("DEBITO", "SAIDA", "DESPESA", "PAGAMENTO ENVIADO")):
+        return False
+    return None
+
+
+def eh_descricao_entrada_extrato(desc: str) -> bool:
+    du = str(desc or "").upper()
+    return any(k in du for k in PALAVRAS_ENTRADA_EXTRATO)
+
