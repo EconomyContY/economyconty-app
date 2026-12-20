@@ -248,22 +248,34 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                             st.warning(f"Não conseguimos ler despesas no arquivo {arquivo.name}. É uma fatura do Santander válida?")
                             continue
                             
-                        # Prepara a tabela do editor
+                        # Prepara a tabela do editor (aplicando regras aprendidas primeiro)
+                        qtd_rec_sant = 0
                         for d in dados_santander:
                             d['Categoria'] = "Desejo (30%)"
                             if "microsoft" in d['Descrição'].lower() or "youse" in d['Descrição'].lower():
                                 d['Categoria'] = "Necessidade (50%)"
                             d['Subcategoria'] = inferir_subcategoria_icone(d['Descrição'], d.get('Tipo', 'Despesa'), d['Categoria'])
+                            regra_fs = database.buscar_regra_aprendida(user_id, d['Descrição'], float(d.get('Valor', 0) or 0))
+                            if regra_fs:
+                                tp_d = d.get('Tipo', 'Despesa')
+                                if tp_d == 'Despesa' or regra_fs.get('tipo') == tp_d:
+                                    d['Subcategoria'] = regra_fs.get('subcategoria') or d['Subcategoria']
+                                    d['Categoria'] = regra_fs.get('categoria_503020') or d['Categoria']
+                                    qtd_rec_sant += 1
                                 
                         st.session_state[cache_key_sant] = pd.DataFrame(dados_santander)
                         st.session_state[cache_key_venc_sant] = venc_detectado
+                        st.session_state[f"qtd_rec_{cache_key_sant}"] = qtd_rec_sant
                     
                     df_editor = st.session_state[cache_key_sant]
                     venc_salvo = st.session_state.get(cache_key_venc_sant)
+                    qtd_rec_sant_s = st.session_state.get(f"qtd_rec_{cache_key_sant}", 0)
                     if 'Subcategoria' not in df_editor.columns:
                         df_editor['Subcategoria'] = df_editor.apply(lambda r: inferir_subcategoria_icone(r['Descrição'], r.get('Tipo', 'Despesa'), r.get('Categoria', '')), axis=1)
                     soma_total = df_editor[df_editor['Tipo'] == 'Despesa']['Valor'].sum() - df_editor[df_editor['Tipo'] == 'Receita']['Valor'].sum() if 'Tipo' in df_editor.columns else df_editor['Valor'].sum()
                     st.markdown(f"**Total Identificado:** `R$ {soma_total:,.2f}` ({len(df_editor)} lançamentos)".replace(",", "X").replace(".", ",").replace("X", "."))
+                    if qtd_rec_sant_s > 0:
+                        st.success(f"🧠 **{qtd_rec_sant_s}** item(ns) desta fatura foram classificados automaticamente pelas suas regras aprendidas!")
                     
                     config_colunas = {
                         "Subcategoria": st.column_config.SelectboxColumn("Categoria (Ícone) 🏷️", options=TODAS_SUBCATEGORIAS, required=True),
@@ -301,6 +313,10 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                             data_venc_str = f"{ano_compra}-{mes_s}-{dia_s}"
                             
                             inserir_lancamento(tipo, desc, valor, data_venc_str, cat, banco_cartao, "Pago", protocolo, str(data_pagamento_fatura), subcategoria=subcat)
+                            if idx in df_editor.index:
+                                orig_fs = df_editor.loc[idx]
+                                if str(cat) != str(orig_fs.get('Categoria', '')) or str(subcat) != str(orig_fs.get('Subcategoria', '')) or str(tipo) != str(orig_fs.get('Tipo', '')):
+                                    database.aprender_regra_classificacao(user_id, desc, valor, tipo, subcat, cat)
                             
                             if projetar_parcelas and parcela_txt != "-":
                                 try:
@@ -368,6 +384,7 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                     df_fatura = df_fatura[~df_fatura[col_desc].astype(str).str.contains("Pagamento", case=False, na=False)] # Ignora pagamentos de fatura
                     
                     despesas_fatura = []
+                    qtd_rec_excel = 0
                     for index, row in df_fatura.iterrows():
                         # Corrige a leitura do valor mantendo as casas decimais se for float
                         val_raw = row[col_valor]
@@ -399,6 +416,12 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                         elif tipo_sugerido == "Receita" or "cancelamento" in desc_str.lower() or "estorno" in desc_str.lower():
                             cat_sugerida = "Renda (Não se aplica)"
                         sub_sugerida = inferir_subcategoria_icone(desc_str, tipo_sugerido, cat_sugerida)
+                        regra_fe = database.buscar_regra_aprendida(user_id, desc_str, abs(val_num))
+                        if regra_fe:
+                            if tipo_sugerido == "Despesa" or regra_fe.get("tipo") == tipo_sugerido:
+                                sub_sugerida = regra_fe.get("subcategoria") or sub_sugerida
+                                cat_sugerida = regra_fe.get("categoria_503020") or cat_sugerida
+                                qtd_rec_excel += 1
                         
                         despesas_fatura.append({
                             "Data": data_str,
@@ -412,8 +435,10 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                     
                     if len(despesas_fatura) > 0:
                         st.session_state[cache_key_excel] = pd.DataFrame(despesas_fatura)
+                        st.session_state[f"qtd_rec_{cache_key_excel}"] = qtd_rec_excel
                     else:
                         st.session_state[cache_key_excel] = pd.DataFrame()
+                        st.session_state[f"qtd_rec_{cache_key_excel}"] = 0
 
                 df_editor = st.session_state.get(cache_key_excel)
                 if df_editor is not None and len(df_editor) > 0:
@@ -423,6 +448,9 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                     soma_total = df_editor[df_editor['Tipo'] == 'Despesa']['Valor'].sum() - df_editor[df_editor['Tipo'] == 'Receita']['Valor'].sum() if 'Tipo' in df_editor.columns else df_editor['Valor'].sum()
                     
                     st.markdown(f"**Total Identificado:** `R$ {soma_total:,.2f}`".replace(",", "X").replace(".", ",").replace("X", "."))
+                    qtd_rec_excel_s = st.session_state.get(f"qtd_rec_{cache_key_excel}", 0)
+                    if qtd_rec_excel_s > 0:
+                        st.success(f"🧠 **{qtd_rec_excel_s}** item(ns) desta fatura foram classificados automaticamente pelas suas regras aprendidas!")
                     
                     # Cria a visualização estilo fatura interativa
                     config_colunas = {
@@ -455,6 +483,10 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                             
                             # Salva a parcela atual
                             inserir_lancamento(tipo, desc, valor, data_venc_str, cat, banco_cartao, "Pago", protocolo, str(data_pagamento_fatura), subcategoria=subcat)
+                            if idx in df_editor.index:
+                                orig_fe = df_editor.loc[idx]
+                                if str(cat) != str(orig_fe.get('Categoria', '')) or str(subcat) != str(orig_fe.get('Subcategoria', '')) or str(tipo) != str(orig_fe.get('Tipo', '')):
+                                    database.aprender_regra_classificacao(user_id, desc, valor, tipo, subcat, cat)
                             
                             # Projeta as futuras se tiver parcela ex: 1/4
                             if projetar_parcelas and parcela_txt != "-":

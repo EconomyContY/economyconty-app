@@ -1489,3 +1489,278 @@ def obter_resumo_termometro_503020(user_id: int, ano: int, mes: int | None = Non
         "total_entradas": entradas,
         "qtd_despesas": qtd_desp,
     }
+
+
+# ==============================================================================
+# MOTOR DE APRENDIZADO AUTOMÁTICO DE CLASSIFICAÇÃO (REGRAS INTELIGENTES)
+# ==============================================================================
+_REGRAS_DB_READY_KEY = None
+_REGRAS_CACHE_COM = {}  # user_id -> {"ts": float, "rows": list[dict]}
+
+
+def normalizar_padrao_descricao(descricao: str) -> str:
+    """
+    Normaliza descrições de extratos bancários e cartões para reconhecer lançamentos
+    futuros do mesmo estabelecimento/pessoa mesmo quando muda a data ou parcela:
+    Ex.: 'RSCSS LILIAN MARCA1812' -> 'RSCSS LILIAN MARCA'
+         'PIX TRANSF NISAEL 19/12' -> 'PIX TRANSF NISAEL'
+         'PAY DROGA 15/12' -> 'PAY DROGA'
+    """
+    import unicodedata as _ud_r
+    txt = str(descricao or "").strip()
+    if not txt:
+        return ""
+    txt_norm = _ud_r.normalize("NFKD", txt)
+    txt_norm = "".join(c for c in txt_norm if not _ud_r.combining(c)).upper()
+    # Remove datas DD/MM/AAAA, DD/MM, DD-MM-AAAA, DD-MM
+    txt_norm = re.sub(r"\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b", " ", txt_norm)
+    # Remove indicadores de parcela (PARC 02/10, PARC=112, 02/12)
+    txt_norm = re.sub(r"\bPARC[=\s]*\d+(?:[/-]\d+)?\b", " ", txt_norm)
+    # Remove códigos longos (ex.: N. 301808736 ou 6+ dígitos)
+    txt_norm = re.sub(r"\bN\.?\s*\d{4,}\b", " ", txt_norm)
+    txt_norm = re.sub(r"\b\d{5,}\b", " ", txt_norm)
+    # Remove DDMM colado ao final da palavra em extratos Itaú (ex.: MARCA1812, OUTL2911)
+    def _strip_ddmm_final(m):
+        prefixo = m.group(1)
+        digs = m.group(2)
+        dia, mes = int(digs[:2]), int(digs[2:])
+        if 1 <= dia <= 31 and 1 <= mes <= 12:
+            return prefixo
+        return m.group(0)
+    txt_norm = re.sub(r"([A-Z]{2,})(\d{4})\b", _strip_ddmm_final, txt_norm)
+    # Remove DDMM isolado no final (ex.: 'LOJA 1812')
+    def _strip_ddmm_fim_str(m):
+        digs = m.group(1)
+        dia, mes = int(digs[:2]), int(digs[2:])
+        if 1 <= dia <= 31 and 1 <= mes <= 12:
+            return ""
+        return m.group(0)
+    txt_norm = re.sub(r"\s+(\d{4})\s*$", _strip_ddmm_fim_str, txt_norm)
+    txt_norm = re.sub(r"[^A-Z0-9\s\*\-\.]", " ", txt_norm)
+    txt_norm = re.sub(r"\s+", " ", txt_norm).strip(" -.*")
+    if len(txt_norm) < 3:
+        fallback = re.sub(r"\s+", " ", txt.upper()).strip()
+        return fallback
+    return txt_norm
+
+
+def init_regras_classificacao_db(force: bool = False):
+    global _REGRAS_DB_READY_KEY
+    target_key = get_db_target_key(DB_NAME)
+    if not force and _REGRAS_DB_READY_KEY == target_key:
+        return
+    conn = db_connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS regras_classificacao (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL DEFAULT 1,
+            padrao_descricao TEXT NOT NULL,
+            valor_chave REAL NOT NULL DEFAULT -1.0,
+            tipo TEXT NOT NULL,
+            subcategoria TEXT NOT NULL,
+            categoria_503020 TEXT NOT NULL,
+            atualizado_em TEXT DEFAULT '',
+            vezes_aplicada INTEGER DEFAULT 0
+        )
+    ''')
+    conn.commit()
+    conn.close()
+    _REGRAS_DB_READY_KEY = target_key
+
+
+def _invalidar_cache_regras_com(user_id=None):
+    if user_id is None:
+        _REGRAS_CACHE_COM.clear()
+    else:
+        _REGRAS_CACHE_COM.pop(int(user_id), None)
+
+
+def aprender_regra_classificacao(
+    user_id: int,
+    descricao: str,
+    valor: float | None,
+    tipo: str,
+    subcategoria: str,
+    categoria_503020: str,
+) -> str:
+    """
+    Grava o aprendizado do usuário para o padrão normalizado da descrição (e também
+    para a combinação padrão + valor exato), garantindo que próximos lançamentos
+    semelhantes sejam classificados automaticamente.
+    """
+    padrao = normalizar_padrao_descricao(descricao)
+    if not padrao or len(padrao) < 3 or padrao in {"OUTROS", "DESPESA", "RECEITA", "PIX"}:
+        return ""
+    init_regras_classificacao_db()
+    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    uid = int(user_id)
+    val_num = round(abs(float(valor)), 2) if (valor is not None and float(valor or 0.0) > 0) else -1.0
+    chaves_salvar = [-1.0]
+    if val_num > 0:
+        chaves_salvar.append(val_num)
+
+    conn = db_connect(DB_NAME)
+    cursor = conn.cursor()
+    for vk in chaves_salvar:
+        cursor.execute(
+            "SELECT id FROM regras_classificacao WHERE user_id = ? AND padrao_descricao = ? AND valor_chave = ?",
+            (uid, padrao, float(vk)),
+        )
+        row = cursor.fetchone()
+        if row:
+            cursor.execute(
+                '''
+                UPDATE regras_classificacao
+                SET tipo = ?, subcategoria = ?, categoria_503020 = ?, atualizado_em = ?
+                WHERE id = ? AND user_id = ?
+                ''',
+                (str(tipo), str(subcategoria), str(categoria_503020), agora, int(row[0]), uid),
+            )
+        else:
+            cursor.execute(
+                '''
+                INSERT INTO regras_classificacao (
+                    user_id, padrao_descricao, valor_chave, tipo, subcategoria, categoria_503020, atualizado_em, vezes_aplicada
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+                ''',
+                (uid, padrao, float(vk), str(tipo), str(subcategoria), str(categoria_503020), agora),
+            )
+    conn.commit()
+    conn.close()
+    _invalidar_cache_regras_com(uid)
+    return padrao
+
+
+def listar_regras_aprendidas(user_id: int) -> pd.DataFrame:
+    init_regras_classificacao_db()
+    conn = db_connect(DB_NAME)
+    df = read_sql_df(
+        "SELECT * FROM regras_classificacao WHERE user_id = ? ORDER BY atualizado_em DESC, id DESC",
+        conn,
+        params=[int(user_id)],
+    )
+    conn.close()
+    return df
+
+
+def excluir_regra_aprendida(user_id: int, id_regra: int):
+    init_regras_classificacao_db()
+    conn = db_connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM regras_classificacao WHERE id = ? AND user_id = ?", (int(id_regra), int(user_id)))
+    conn.commit()
+    conn.close()
+    _invalidar_cache_regras_com(user_id)
+
+
+def _carregar_regras_cache_com(user_id: int) -> list:
+    uid = int(user_id)
+    agora_m = time.monotonic()
+    hit = _REGRAS_CACHE_COM.get(uid)
+    if hit and (agora_m - hit["ts"]) < 30.0:
+        return hit["rows"]
+    init_regras_classificacao_db()
+    conn = db_connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT id, padrao_descricao, valor_chave, tipo, subcategoria, categoria_503020 FROM regras_classificacao WHERE user_id = ?",
+        (uid,),
+    )
+    rows = [
+        {
+            "id": int(r[0]),
+            "padrao": str(r[1]),
+            "valor_chave": float(r[2]),
+            "tipo": str(r[3]),
+            "subcategoria": str(r[4]),
+            "categoria_503020": str(r[5]),
+        }
+        for r in cursor.fetchall()
+    ]
+    conn.close()
+    _REGRAS_CACHE_COM[uid] = {"ts": agora_m, "rows": rows}
+    return rows
+
+
+def buscar_regra_aprendida(user_id: int, descricao: str, valor: float | None = None) -> dict | None:
+    """
+    Procura uma regra aprendida para a descrição/valor informados:
+    1º) Padrão normalizado exato + mesmo valor (tolerância R$ 0,05)
+    2º) Padrão normalizado exato (qualquer valor)
+    3º) Padrão contido (>= 6 caracteres) na descrição normalizada
+    """
+    padrao = normalizar_padrao_descricao(descricao)
+    if not padrao:
+        return None
+    regras = _carregar_regras_cache_com(user_id)
+    if not regras:
+        return None
+    val_num = round(abs(float(valor)), 2) if (valor is not None and float(valor or 0.0) > 0) else None
+
+    # 1º) Match exato de descrição normalizada + valor
+    if val_num is not None:
+        for r in regras:
+            if r["padrao"] == padrao and r["valor_chave"] > 0 and abs(r["valor_chave"] - val_num) <= 0.05:
+                return dict(r, match_tipo="descricao_e_valor")
+
+    # 2º) Match exato de descrição normalizada (regra geral)
+    for r in regras:
+        if r["padrao"] == padrao and r["valor_chave"] < 0:
+            return dict(r, match_tipo="descricao")
+    for r in regras:
+        if r["padrao"] == padrao:
+            return dict(r, match_tipo="descricao")
+
+    # 3º) Match parcial forte (padrão >= 6 chars contido ou contendo)
+    candidatos = [
+        r for r in regras
+        if len(r["padrao"]) >= 6 and (r["padrao"] in padrao or padrao in r["padrao"])
+    ]
+    if candidatos:
+        # Prioriza o padrão mais longo (mais específico) e, em empate, o que bate com valor
+        candidatos.sort(
+            key=lambda x: (
+                1 if (val_num is not None and x["valor_chave"] > 0 and abs(x["valor_chave"] - val_num) <= 0.05) else 0,
+                len(x["padrao"]),
+                1 if x["valor_chave"] < 0 else 0,
+            ),
+            reverse=True,
+        )
+        return dict(candidatos[0], match_tipo="descricao_parcial")
+
+    return None
+
+
+def reclassificar_semelhantes_por_regra(
+    user_id: int,
+    descricao: str,
+    novo_tipo: str,
+    nova_subcategoria: str,
+    nova_categoria_503020: str,
+    excluir_id: int | None = None,
+) -> int:
+    """Reclassifica automaticamente outros lançamentos já existentes com o mesmo padrão normalizado."""
+    padrao_alvo = normalizar_padrao_descricao(descricao)
+    if not padrao_alvo or len(padrao_alvo) < 4:
+        return 0
+    init_db()
+    conn = db_connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT id, descricao, tipo, subcategoria, categoria FROM lancamentos WHERE user_id = ?", (int(user_id),))
+    rows = cursor.fetchall()
+    ids_atualizar = []
+    for r_id, r_desc, r_tp, r_sub, r_cat in rows:
+        if excluir_id is not None and int(r_id) == int(excluir_id):
+            continue
+        if normalizar_padrao_descricao(r_desc) == padrao_alvo:
+            if str(r_tp) != str(novo_tipo) or str(r_sub or "") != str(nova_subcategoria) or str(r_cat or "") != str(nova_categoria_503020):
+                ids_atualizar.append(int(r_id))
+    for id_u in ids_atualizar:
+        cursor.execute(
+            "UPDATE lancamentos SET tipo = ?, subcategoria = ?, categoria = ? WHERE id = ? AND user_id = ?",
+            (str(novo_tipo), str(nova_subcategoria), str(nova_categoria_503020), id_u, int(user_id)),
+        )
+    conn.commit()
+    conn.close()
+    return len(ids_atualizar)

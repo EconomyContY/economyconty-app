@@ -953,6 +953,7 @@ def render_prompt_incluir_lembrete_nos_lancamentos(
     fn_inferir_subcat,
     fn_salvar_lancamento,
     key_prefix: str = "promp_lemb",
+    fn_buscar_regra=None,
 ):
     """
     Abre um POP-UP modal centralizado (@st.dialog) sempre que o usuário marcar uma conta
@@ -1028,7 +1029,11 @@ def render_prompt_incluir_lembrete_nos_lancamentos(
                     st.session_state.pop(chave_expand, None)
                     st.rerun()
         else:
-            sub_sug = fn_inferir_subcat(f"{desc_item} {obs_item}", "Despesa", "")
+            regra_lemb = fn_buscar_regra(desc_item, val_item) if callable(fn_buscar_regra) else None
+            if regra_lemb and regra_lemb.get("subcategoria") in subcategorias_despesas:
+                sub_sug = regra_lemb["subcategoria"]
+            else:
+                sub_sug = fn_inferir_subcat(f"{desc_item} {obs_item}", "Despesa", "")
             idx_sub = subcategorias_despesas.index(sub_sug) if sub_sug in subcategorias_despesas else 0
             with st.form(f"form_pop_incluir_{key_prefix}_{id_atual}"):
                 in_desc = st.text_input("Descrição do Lançamento:", value=desc_item)

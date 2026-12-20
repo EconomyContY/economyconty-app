@@ -1567,6 +1567,7 @@ render_prompt_incluir_lembrete_nos_lancamentos(
         data_pagamento=data_iso,
     ),
     key_prefix=f"promp_lemb_com_{user_id}",
+    fn_buscar_regra=lambda d, v: database.buscar_regra_aprendida(user_id, d, v),
 )
 
 # ------------------------------------------------------------------------------

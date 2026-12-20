@@ -399,17 +399,34 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                 alteracoes_pendentes = df_editado[diff_mask]
                 qtd_alt = len(alteracoes_pendentes)
 
+                if st.session_state.get("msg_ext_reclass_com"):
+                    st.success(st.session_state.pop("msg_ext_reclass_com"))
+
+                aplicar_semelhantes_com = st.checkbox(
+                    "🧠 Aprender padrão e reclassificar também outros lançamentos semelhantes já no extrato",
+                    value=True,
+                    key="chk_aprender_semelhantes_com",
+                    help="Ao salvar qualquer edição de Tipo, Categoria ou 50/30/20, o sistema memoriza a descrição e/ou valor para classificar os próximos lançamentos automaticamente (e, com esta opção marcada, já atualiza os semelhantes existentes).",
+                )
+
                 btn_col1, btn_col2 = st.columns([1.5, 3], vertical_alignment="center")
                 with btn_col1:
                     if qtd_alt > 0:
                         if st.button(f"💾 Salvar Alterações ({qtd_alt} item{'s' if qtd_alt > 1 else ''})", type="primary", use_container_width=True):
                             lista_upd = []
+                            padroes_aprendidos = []
+                            total_semelhantes_upd = 0
                             for idx_r, r in alteracoes_pendentes.iterrows():
                                 tipo_novo = r['Tipo']
                                 sub_nova = r['Subcategoria']
                                 cat_nova = r['Categoria']
                                 status_novo = r['Status']
                                 dt_pgto_nova = _norm_dt_iso(r['Data do Pgto.'])
+                                mudou_classif = (
+                                    tipo_novo != df_editor.loc[idx_r, 'Tipo']
+                                    or sub_nova != df_editor.loc[idx_r, 'Subcategoria']
+                                    or cat_nova != df_editor.loc[idx_r, 'Categoria']
+                                )
                                 if tipo_novo != df_editor.loc[idx_r, 'Tipo']:
                                     if sub_nova == df_editor.loc[idx_r, 'Subcategoria']:
                                         sub_nova = inferir_subcategoria_icone(r['Descrição'], tipo_novo, cat_nova)
@@ -420,9 +437,27 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                                     if sub_nova in SUBCATEGORIAS_RECEITAS and tipo_novo == "Despesa":
                                         tipo_novo = "Receita" if sub_nova in ("💼 Salário & Proventos", "🏛️ Benefício / INSS") else "Outras Receitas"
                                 lista_upd.append((tipo_novo, cat_nova, sub_nova, status_novo, dt_pgto_nova, int(r['id'])))
+                                if mudou_classif:
+                                    desc_orig = str(r['Descrição'])
+                                    val_orig = float(r['Valor']) if pd.notna(r['Valor']) else None
+                                    padrao_ap = database.aprender_regra_classificacao(
+                                        user_id, desc_orig, val_orig, tipo_novo, sub_nova, cat_nova
+                                    )
+                                    if padrao_ap and padrao_ap not in padroes_aprendidos:
+                                        padroes_aprendidos.append(padrao_ap)
+                                    if aplicar_semelhantes_com and padrao_ap:
+                                        total_semelhantes_upd += database.reclassificar_semelhantes_por_regra(
+                                            user_id, desc_orig, tipo_novo, sub_nova, cat_nova, excluir_id=int(r['id'])
+                                        )
                             atualizar_categorias_lote(lista_upd)
                             st.session_state["ver_ed_ext"] = st.session_state.get("ver_ed_ext", 0) + 1
-                            st.success(f"🎉 {len(lista_upd)} lançamento(s) atualizado(s) com sucesso!")
+                            msg_ok = f"🎉 {len(lista_upd)} lançamento(s) atualizado(s) com sucesso!"
+                            if padroes_aprendidos:
+                                preview_p = ", ".join(padroes_aprendidos[:3]) + ("..." if len(padroes_aprendidos) > 3 else "")
+                                msg_ok += f" 🧠 Regra memorizada para próximos lançamentos: **{preview_p}**."
+                            if total_semelhantes_upd > 0:
+                                msg_ok += f" ✨ +{total_semelhantes_upd} lançamento(s) semelhante(s) já no extrato também foram reclassificados!"
+                            st.session_state["msg_ext_reclass_com"] = msg_ok
                             st.rerun()
                     else:
                         st.button("💾 Salvar Alterações (Sem mudanças)", disabled=True, use_container_width=True)
@@ -462,7 +497,7 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                 c_rec1, c_rec_tp, c_rec2, c_rec3, c_rec4 = st.columns([2.0, 1.0, 1.3, 1.2, 0.9], vertical_alignment="bottom")
                 with c_rec1:
                     opcoes_itens_rec = {
-                        f"ID {r['id']} | {r['descricao']} (R$ {float(r['valor']):,.2f}) — [{r['tipo']}] {r.get('subcategoria', '📋 Outros')}": r['id']
+                        f"ID {r['id']} | {r['descricao']} (R$ {float(r['valor']):,.2f}) — [{r['tipo']}] {r.get('subcategoria', '📋 Outros')}": (int(r['id']), str(r['descricao']), float(r['valor']))
                         for _, r in df_filtrado.iterrows()
                     }
                     item_rec_sel = st.selectbox("Selecione o Lançamento:", list(opcoes_itens_rec.keys()), key="sel_item_rec_form")
@@ -486,10 +521,23 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
                     )
                 with c_rec4:
                     if st.button("Aplicar", type="secondary", use_container_width=True, key="btn_aplica_nova_cat_form"):
-                        id_rec_alvo = opcoes_itens_rec[item_rec_sel]
+                        id_rec_alvo, desc_rec_alvo, val_rec_alvo = opcoes_itens_rec[item_rec_sel]
                         atualizar_categoria_lancamento(id_rec_alvo, nova_cat_form, nova_sub_form, novo_tipo=novo_tipo_form)
+                        padrao_rec = database.aprender_regra_classificacao(
+                            user_id, desc_rec_alvo, val_rec_alvo, novo_tipo_form, nova_sub_form, nova_cat_form
+                        )
+                        qtd_sem_f = 0
+                        if st.session_state.get("chk_aprender_semelhantes_com", True) and padrao_rec:
+                            qtd_sem_f = database.reclassificar_semelhantes_por_regra(
+                                user_id, desc_rec_alvo, novo_tipo_form, nova_sub_form, nova_cat_form, excluir_id=id_rec_alvo
+                            )
                         st.session_state["ver_ed_ext"] = st.session_state.get("ver_ed_ext", 0) + 1
-                        st.success("Lançamento reclassificado com sucesso!")
+                        msg_rec = "✅ Lançamento reclassificado com sucesso!"
+                        if padrao_rec:
+                            msg_rec += f" 🧠 Regra aprendida para próximos lançamentos: **{padrao_rec}**."
+                        if qtd_sem_f > 0:
+                            msg_rec += f" ✨ +{qtd_sem_f} semelhante(s) atualizado(s)!"
+                        st.session_state["msg_ext_reclass_com"] = msg_rec
                         st.rerun()
 
                 st.markdown("---")
@@ -531,6 +579,41 @@ def render_extrato(user_id, nome_usuario="", manu_face_b64=""):
             )
             
         st.write("---")
+        df_regras_ap_com = database.listar_regras_aprendidas(user_id)
+        qtd_regras_com = len(df_regras_ap_com)
+        with st.expander(f"🧠 Regras Aprendidas Automaticamente ({qtd_regras_com})", expanded=False):
+            st.caption("Sempre que você reclassifica um lançamento, o sistema memoriza o padrão de descrição e/ou valor para reconhecer e classificar os **próximos lançamentos automaticamente**.")
+            if df_regras_ap_com.empty:
+                st.info("Nenhuma regra memorizada ainda. Basta editar a categoria de qualquer lançamento na tabela acima e salvar!")
+            else:
+                df_reg_view = df_regras_ap_com[['id', 'padrao_descricao', 'valor_chave', 'tipo', 'subcategoria', 'categoria_503020', 'atualizado_em']].copy()
+                df_reg_view['Valor Referência'] = df_reg_view['valor_chave'].apply(
+                    lambda v: f"R$ {float(v):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") if float(v) > 0 else "Qualquer valor"
+                )
+                df_reg_show = df_reg_view[['id', 'padrao_descricao', 'Valor Referência', 'tipo', 'subcategoria', 'categoria_503020', 'atualizado_em']].rename(columns={
+                    'id': 'ID',
+                    'padrao_descricao': 'Descrição Reconhecida',
+                    'tipo': 'Tipo',
+                    'subcategoria': 'Categoria (Ícone)',
+                    'categoria_503020': 'Regra 50/30/20',
+                    'atualizado_em': 'Aprendido em',
+                })
+                st.dataframe(df_reg_show, hide_index=True, use_container_width=True)
+                def _fmt_val_reg_c(v):
+                    return f"R$ {float(v):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") if float(v) > 0 else "Qualquer valor"
+                op_del_reg = {
+                    f"#{int(r['id'])} | {r['padrao_descricao']} ({_fmt_val_reg_c(r['valor_chave'])}) ➔ {r['subcategoria']}": int(r['id'])
+                    for _, r in df_regras_ap_com.iterrows()
+                }
+                cr_d1, cr_d2 = st.columns([2.6, 1.0], vertical_alignment="bottom")
+                with cr_d1:
+                    reg_del_sel = st.selectbox("Remover uma regra memorizada:", list(op_del_reg.keys()), key="sel_del_regra_ap_com")
+                with cr_d2:
+                    if st.button("🗑️ Remover Regra", key="btn_del_regra_ap_com", use_container_width=True):
+                        database.excluir_regra_aprendida(user_id, op_del_reg[reg_del_sel])
+                        st.toast("🗑️ Regra removida!")
+                        st.rerun()
+
         with st.expander("🗑️ Central de Exclusão de Lançamentos ou Lotes (Gestão Segura)", expanded=False):
             tab_ind, tab_lote, tab_multi = st.tabs([
                 "🔍 Excluir Lançamento Individual (Com Raio-X)", 

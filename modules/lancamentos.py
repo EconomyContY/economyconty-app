@@ -175,7 +175,13 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                                 pass
                             ed_data = st.date_input("Data da Emissão", value=data_padrao)
                             
-                        sub_ia_sug = inferir_subcategoria_icone(d.get("estabelecimento", "") + " " + d.get("categoria_sugerida", ""), "Despesa")
+                        val_ia_est = float(d.get("valor_total", 0.0) or 0.0)
+                        regra_ia_ap = database.buscar_regra_aprendida(user_id, d.get("estabelecimento", ""), val_ia_est)
+                        if regra_ia_ap and regra_ia_ap.get("subcategoria") in SUBCATEGORIAS_DESPESAS:
+                            sub_ia_sug = regra_ia_ap["subcategoria"]
+                            st.caption(f"🧠 **Reconhecido pelo seu histórico:** sugerimos **{sub_ia_sug}** ({regra_ia_ap.get('categoria_503020', '')}).")
+                        else:
+                            sub_ia_sug = inferir_subcategoria_icone(d.get("estabelecimento", "") + " " + d.get("categoria_sugerida", ""), "Despesa")
                         idx_cat = SUBCATEGORIAS_DESPESAS.index(sub_ia_sug) if sub_ia_sug in SUBCATEGORIAS_DESPESAS else 0
                         
                         col_e3, col_e4 = st.columns(2)
@@ -192,7 +198,11 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                                 st.warning("Informe uma descrição válida e um valor maior que zero.")
                             else:
                                 desc_final = f"{ed_desc} ({ed_itens})" if ed_itens else ed_desc
-                                cat_503020_ia = MAPA_SUBCATEGORIA_503020.get(ed_cat, "Desejo (30%)")
+                                cat_503020_ia = (
+                                    regra_ia_ap["categoria_503020"]
+                                    if (regra_ia_ap and ed_cat == regra_ia_ap.get("subcategoria") and regra_ia_ap.get("categoria_503020"))
+                                    else MAPA_SUBCATEGORIA_503020.get(ed_cat, "Desejo (30%)")
+                                )
                                 ded_ia = 1 if ed_cat in ["💊 Saúde & Farmácia", "🎓 Educação & Cursos"] else 0
                                 adicionar_lancamento(
                                     tipo="Despesa",
@@ -205,6 +215,8 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                                     dedutivel=ded_ia,
                                     origem="Scanner IA"
                                 )
+                                if ed_cat != sub_ia_sug:
+                                    database.aprender_regra_classificacao(user_id, ed_desc, ed_valor, "Despesa", ed_cat, cat_503020_ia)
                                 st.session_state.dados_ia_scanner = None
                                 st.success(f"✅ Despesa de R$ {ed_valor:,.2f} em '{ed_desc}' ({ed_cat}) registrada com sucesso!")
                                 st.rerun()
@@ -904,6 +916,7 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
 
             df_atual_db = listar_lancamentos()
             linhas_import = []
+            qtd_regras_aplicadas_csv = 0
             
             for _, r in df_csv_raw.iterrows():
                 desc_raw = str(r[col_desc]).strip()
@@ -960,6 +973,18 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
 
                 sub_sug = inferir_subcategoria_icone(desc_raw, tipo_sug, cat_sug)
 
+                # Aplica regra aprendida automaticamente pelo histórico do usuário (descrição e/ou valor)
+                if not database.eh_pagamento_fatura_cartao(desc_raw):
+                    regra_ap_csv = database.buscar_regra_aprendida(user_id, desc_raw, val_num)
+                    if regra_ap_csv:
+                        modo_auto_csv = "🔄 Detectar Automaticamente" in modo_natureza_csv
+                        tp_reg = regra_ap_csv.get("tipo") or tipo_sug
+                        if modo_auto_csv or ((tp_reg == "Despesa") == (tipo_sug == "Despesa")):
+                            tipo_sug = tp_reg
+                            sub_sug = regra_ap_csv.get("subcategoria") or sub_sug
+                            cat_sug = regra_ap_csv.get("categoria_503020") or cat_sug
+                            qtd_regras_aplicadas_csv += 1
+
                 duplicado = False
                 if not df_atual_db.empty:
                     ja_tem = df_atual_db[
@@ -1002,6 +1027,8 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                 mc4.metric("📤 Total de Despesas (Novas)", f"R$ {total_saidas_csv:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
                 
                 st.write("##### 📋 Prévia e Ajuste de Tipo e Categorias:")
+                if qtd_regras_aplicadas_csv > 0:
+                    st.success(f"🧠 **Memória Inteligente ativa:** **{qtd_regras_aplicadas_csv}** lançamento(s) deste extrato foram reconhecidos e classificados automaticamente pelas suas regras aprendidas!")
                 st.caption("Confira abaixo! Você pode alterar o **Tipo (Receita / Outras Receitas / Despesa)**, o **Ícone da Categoria** ou a **Regra 50/30/20** antes de confirmar:")
                 
                 df_editavel = st.data_editor(
@@ -1031,7 +1058,7 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                         protocolo_lote = f"{pref_prot}-{str(uuid.uuid4())[:6].upper()}"
                         
                         salvos_cont = 0
-                        for _, row_item in df_editavel.iterrows():
+                        for idx_ci, row_item in df_editavel.iterrows():
                             dt_s = str(row_item['Data'])[:10]
                             tp_item = str(row_item['Tipo']).strip()
                             sub_item = str(row_item.get('Subcategoria') or '📋 Outros').strip()
@@ -1040,10 +1067,12 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                                 cat_item = "Renda (Não se aplica)"
                             if tp_item != "Despesa" and sub_item in SUBCATEGORIAS_DESPESAS:
                                 sub_item = inferir_subcategoria_icone(str(row_item['Descrição']), tp_item, cat_item)
+                            desc_item_c = str(row_item['Descrição']).strip()
+                            val_item_c = float(row_item['Valor (R$)'])
                             inserir_lancamento(
                                 tipo=tp_item,
-                                descricao=str(row_item['Descrição']).strip(),
-                                valor=float(row_item['Valor (R$)']),
+                                descricao=desc_item_c,
+                                valor=val_item_c,
                                 data_vencimento=dt_s,
                                 categoria_503020=cat_item,
                                 banco=str(row_item['Banco']).strip(),
@@ -1054,6 +1083,15 @@ def render_lancamentos(user_id, nome_usuario="", manu_face_b64="", aba_foco=None
                                 dedutivel=1 if row_item.get('Dedutível IRPF') else 0,
                                 subcategoria=sub_item
                             )
+                            # Se o usuário editou a classificação na prévia do CSV, memoriza para os próximos
+                            if idx_ci in df_para_salvar.index:
+                                orig_ci = df_para_salvar.loc[idx_ci]
+                                if (
+                                    tp_item != str(orig_ci['Tipo']).strip()
+                                    or sub_item != str(orig_ci.get('Subcategoria') or '').strip()
+                                    or cat_item != str(orig_ci['Categoria']).strip()
+                                ):
+                                    database.aprender_regra_classificacao(user_id, desc_item_c, val_item_c, tp_item, sub_item, cat_item)
                             salvos_cont += 1
                             
                         st.success(f"🎉 **{salvos_cont} lançamento(s) salvo(s) com sucesso!** Protocolo do lote: `{protocolo_lote}`")
