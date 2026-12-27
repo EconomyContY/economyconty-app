@@ -789,22 +789,9 @@ if not st.session_state.usuario_logado:
                 st.markdown(TERMO_ACEITE_LGPD_TEXTO)
 
             st.html("""
-            <div class="notranslate" translate="no" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; margin-bottom: 8px;">
-                <div style="background: rgba(7, 30, 36, 0.75); border: 1px solid rgba(212, 175, 55, 0.28); border-radius: 10px; padding: 9px 5px; text-align: center;">
-                    <div style="font-size: 1.05rem;">🔒</div>
-                    <div style="font-size: 0.72rem; color: #ECC86A; font-weight: 700; margin-top: 3px;">Criptografia</div>
-                    <div style="font-size: 0.65rem; color: #A3C9D0;">Segurança Bancária</div>
-                </div>
-                <div style="background: rgba(7, 30, 36, 0.75); border: 1px solid rgba(212, 175, 55, 0.28); border-radius: 10px; padding: 9px 5px; text-align: center;">
-                    <div style="font-size: 1.05rem;">📸</div>
-                    <div style="font-size: 0.72rem; color: #ECC86A; font-weight: 700; margin-top: 3px;">Scanner IA</div>
-                    <div style="font-size: 0.65rem; color: #A3C9D0;">Leitura de Cupons</div>
-                </div>
-                <div style="background: rgba(7, 30, 36, 0.75); border: 1px solid rgba(212, 175, 55, 0.28); border-radius: 10px; padding: 9px 5px; text-align: center;">
-                    <div style="font-size: 1.05rem;">📊</div>
-                    <div style="font-size: 0.72rem; color: #ECC86A; font-weight: 700; margin-top: 3px;">Banco Central</div>
-                    <div style="font-size: 0.65rem; color: #A3C9D0;">Dados Oficiais SGS</div>
-                </div>
+            <div class="notranslate" translate="no" style="text-align: center; margin-top: 14px; font-size: 0.74rem; color: #9CA3AF;">
+                <span style="color: #C2A35C; font-weight: 700; letter-spacing: 0.5px;">EconomyContY</span> • Inteligência Contábil & Gestão Financeira<br>
+                <span style="font-size: 0.70rem; color: #6B7280;">© Todos os direitos reservados • Emanuela Freires</span>
             </div>
             """)
             
