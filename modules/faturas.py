@@ -295,15 +295,17 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                     venc_salvo = meta_pdf.get("vencimento")
                     qtd_rec_pdf_s = meta_pdf.get("qtd_rec", 0)
 
-                    st.write(f"### 🧾 Fatura PDF ({banco_det}): {arquivo.name}")
+                    st.write(f"### 🧾 Fatura: {arquivo.name}")
                     if 'Subcategoria' not in df_editor.columns:
                         df_editor['Subcategoria'] = df_editor.apply(lambda r: inferir_subcategoria_icone(r['Descrição'], r.get('Tipo', 'Despesa'), r.get('Categoria', '')), axis=1)
-                    soma_total = df_editor[df_editor['Tipo'] == 'Despesa']['Valor'].sum() - df_editor[df_editor['Tipo'] == 'Receita']['Valor'].sum() if 'Tipo' in df_editor.columns else df_editor['Valor'].sum()
-                    st.markdown(f"**Total Identificado:** `R$ {soma_total:,.2f}` ({len(df_editor)} lançamentos)".replace(",", "X").replace(".", ",").replace("X", "."))
+                    if 'Excluir' not in df_editor.columns:
+                        df_editor.insert(0, 'Excluir', False)
                     if qtd_rec_pdf_s > 0:
                         st.success(f"🧠 **{qtd_rec_pdf_s}** item(ns) desta fatura foram classificados automaticamente pelas suas regras aprendidas!")
 
+                    st.caption("💡 Marque a caixa **🗑️ Excluir** em qualquer linha que não deva entrar na fatura (ex.: pagamento da fatura anterior) antes de salvar.")
                     config_colunas = {
+                        "Excluir": st.column_config.CheckboxColumn("🗑️ Excluir", default=False, help="Marque para excluir este lançamento antes de salvar a fatura."),
                         "Subcategoria": st.column_config.SelectboxColumn("Categoria (Ícone) 🏷️", options=TODAS_SUBCATEGORIAS, required=True),
                         "Categoria": st.column_config.SelectboxColumn("Regra 50/30/20", options=["Necessidade (50%)", "Desejo (30%)", "Investimento (20%)", "Renda (Não se aplica)"], required=True),
                         "Tipo": st.column_config.SelectboxColumn("Tipo", options=["Despesa", "Receita"], required=True),
@@ -314,6 +316,23 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                     }
 
                     df_final = st.data_editor(df_editor, column_config=config_colunas, width="stretch", hide_index=True, key=f"editor_pdf_{arquivo.name}")
+                    mask_exc_pdf = df_final["Excluir"].fillna(False).astype(bool) if "Excluir" in df_final.columns else pd.Series(False, index=df_final.index)
+                    df_validos_pdf = df_final[~mask_exc_pdf].copy()
+                    qtd_marc_exc_pdf = int(mask_exc_pdf.sum())
+
+                    soma_total = df_validos_pdf[df_validos_pdf['Tipo'] == 'Despesa']['Valor'].sum() - df_validos_pdf[df_validos_pdf['Tipo'] == 'Receita']['Valor'].sum() if ('Tipo' in df_validos_pdf.columns and not df_validos_pdf.empty) else (df_validos_pdf['Valor'].sum() if not df_validos_pdf.empty else 0.0)
+                    col_tot_p, col_rm_p = st.columns([2.0, 1.2], vertical_alignment="center")
+                    with col_tot_p:
+                        st.markdown(f"**Total a Salvar:** `R$ {soma_total:,.2f}` ({len(df_validos_pdf)} lançamentos)".replace(",", "X").replace(".", ",").replace("X", "."))
+                    with col_rm_p:
+                        if st.button(
+                            f"🗑️ Excluir Marcados ({qtd_marc_exc_pdf})",
+                            disabled=(qtd_marc_exc_pdf == 0),
+                            use_container_width=True,
+                            key=f"btn_rm_marc_pdf_{arquivo.name}",
+                        ):
+                            st.session_state[cache_key_pdf] = df_validos_pdf.reset_index(drop=True)
+                            st.rerun()
 
                     c_pdf_b1, c_pdf_b2 = st.columns([1.3, 1.0])
                     with c_pdf_b1:
@@ -329,50 +348,53 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
 
                     projetar_parcelas = st.checkbox("Projetar parcelas futuras automaticamente? (Cuidado com faturas antigas repetidas)", value=False, key=f"chk_proj_pdf_{arquivo.name}")
 
-                    if st.button(f"💳 Salvar Fatura ({banco_cartao})", type="primary", key=f"btn_salvar_pdf_{arquivo.name}"):
-                        protocolo = str(uuid.uuid4())[:8].upper()
-                        ano_fatura = data_pagamento_fatura.year
-                        mes_fatura = data_pagamento_fatura.month
-                        for idx, row_f in df_final.iterrows():
-                            tipo = row_f['Tipo']
-                            desc = row_f['Descrição']
-                            cat = row_f['Categoria']
-                            subcat = row_f.get('Subcategoria', inferir_subcategoria_icone(desc, tipo, cat))
-                            valor = float(row_f['Valor'])
-                            data_str_curta = str(row_f['Data']).strip()
-                            parcela_txt = str(row_f['Parcela']).strip()
+                    if st.button("💳 Salvar Fatura", type="primary", key=f"btn_salvar_pdf_{arquivo.name}"):
+                        if df_validos_pdf.empty:
+                            st.warning("⚠️ Todos os lançamentos foram marcados para exclusão. Desmarque ao menos um item para salvar.")
+                        else:
+                            protocolo = str(uuid.uuid4())[:8].upper()
+                            ano_fatura = data_pagamento_fatura.year
+                            mes_fatura = data_pagamento_fatura.month
+                            for idx, row_f in df_validos_pdf.iterrows():
+                                tipo = row_f['Tipo']
+                                desc = row_f['Descrição']
+                                cat = row_f['Categoria']
+                                subcat = row_f.get('Subcategoria', inferir_subcategoria_icone(desc, tipo, cat))
+                                valor = float(row_f['Valor'])
+                                data_str_curta = str(row_f['Data']).strip()
+                                parcela_txt = str(row_f['Parcela']).strip()
 
-                            if "/" in data_str_curta and len(data_str_curta) <= 5:
-                                dia_s, mes_s = data_str_curta.split('/')
-                                ano_compra = ano_fatura - 1 if (int(mes_s) == 12 and mes_fatura == 1) else ano_fatura
-                                data_venc_str = f"{ano_compra}-{int(mes_s):02d}-{int(dia_s):02d}"
-                            else:
-                                data_venc_str = str(data_pagamento_fatura)
+                                if "/" in data_str_curta and len(data_str_curta) <= 5:
+                                    dia_s, mes_s = data_str_curta.split('/')
+                                    ano_compra = ano_fatura - 1 if (int(mes_s) == 12 and mes_fatura == 1) else ano_fatura
+                                    data_venc_str = f"{ano_compra}-{int(mes_s):02d}-{int(dia_s):02d}"
+                                else:
+                                    data_venc_str = str(data_pagamento_fatura)
 
-                            inserir_lancamento(tipo, desc, valor, data_venc_str, cat, banco_cartao, "Pago", protocolo, str(data_pagamento_fatura), subcategoria=subcat)
-                            if idx in df_editor.index:
-                                orig_fp = df_editor.loc[idx]
-                                if str(cat) != str(orig_fp.get('Categoria', '')) or str(subcat) != str(orig_fp.get('Subcategoria', '')) or str(tipo) != str(orig_fp.get('Tipo', '')):
-                                    database.aprender_regra_classificacao(user_id, desc, valor, tipo, subcat, cat)
+                                inserir_lancamento(tipo, desc, valor, data_venc_str, cat, banco_cartao, "Pago", protocolo, str(data_pagamento_fatura), subcategoria=subcat)
+                                if idx in df_editor.index:
+                                    orig_fp = df_editor.loc[idx]
+                                    if str(cat) != str(orig_fp.get('Categoria', '')) or str(subcat) != str(orig_fp.get('Subcategoria', '')) or str(tipo) != str(orig_fp.get('Tipo', '')):
+                                        database.aprender_regra_classificacao(user_id, desc, valor, tipo, subcat, cat)
 
-                            if projetar_parcelas and parcela_txt != "-":
-                                try:
-                                    atual, total = map(int, parcela_txt.split('/'))
-                                    if atual < total:
-                                        data_obj = pd.to_datetime(data_venc_str)
-                                        for p in range(atual + 1, total + 1):
-                                            data_futura = data_obj + relativedelta(months=p - atual)
-                                            desc_futura = f"{desc} (Parcela {p}/{total})"
-                                            inserir_lancamento(tipo, desc_futura, valor, data_futura.strftime('%Y-%m-%d'), cat, banco_cartao, "A Pagar", protocolo, data_futura.strftime('%Y-%m-%d'), subcategoria=subcat)
-                                except Exception as e:
-                                    st.error(f"Erro ao projetar parcela de {desc}: {e}")
+                                if projetar_parcelas and parcela_txt != "-":
+                                    try:
+                                        atual, total = map(int, parcela_txt.split('/'))
+                                        if atual < total:
+                                            data_obj = pd.to_datetime(data_venc_str)
+                                            for p in range(atual + 1, total + 1):
+                                                data_futura = data_obj + relativedelta(months=p - atual)
+                                                desc_futura = f"{desc} (Parcela {p}/{total})"
+                                                inserir_lancamento(tipo, desc_futura, valor, data_futura.strftime('%Y-%m-%d'), cat, banco_cartao, "A Pagar", protocolo, data_futura.strftime('%Y-%m-%d'), subcategoria=subcat)
+                                    except Exception as e:
+                                        st.error(f"Erro ao projetar parcela de {desc}: {e}")
 
-                        st.session_state["msg_fatura_salva_com"] = (
-                            f"✅ Fatura {banco_cartao} '{arquivo.name}' ({len(df_final)} lançamentos • R$ {soma_total:,.2f}) importada e gravada com sucesso!"
-                        )
-                        if cache_key_pdf in st.session_state:
-                            del st.session_state[cache_key_pdf]
-                        st.rerun()
+                            st.session_state["msg_fatura_salva_com"] = (
+                                f"✅ Fatura '{arquivo.name}' ({len(df_validos_pdf)} lançamentos • R$ {soma_total:,.2f}) importada e gravada com sucesso!"
+                            )
+                            if cache_key_pdf in st.session_state:
+                                del st.session_state[cache_key_pdf]
+                            st.rerun()
                     st.markdown("---")
                     continue
                     
@@ -487,16 +509,17 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                 if df_editor is not None and len(df_editor) > 0:
                     if 'Subcategoria' not in df_editor.columns:
                         df_editor['Subcategoria'] = df_editor.apply(lambda r: inferir_subcategoria_icone(r['Descrição'], r.get('Tipo', 'Despesa'), r.get('Categoria', '')), axis=1)
-                    st.write(f"### 🧾 Arquivo: {arquivo.name} ({len(df_editor)} despesas)")
-                    soma_total = df_editor[df_editor['Tipo'] == 'Despesa']['Valor'].sum() - df_editor[df_editor['Tipo'] == 'Receita']['Valor'].sum() if 'Tipo' in df_editor.columns else df_editor['Valor'].sum()
-                    
-                    st.markdown(f"**Total Identificado:** `R$ {soma_total:,.2f}`".replace(",", "X").replace(".", ",").replace("X", "."))
+                    if 'Excluir' not in df_editor.columns:
+                        df_editor.insert(0, 'Excluir', False)
+                    st.write(f"### 🧾 Fatura: {arquivo.name}")
                     qtd_rec_excel_s = st.session_state.get(f"qtd_rec_{cache_key_excel}", 0)
                     if qtd_rec_excel_s > 0:
                         st.success(f"🧠 **{qtd_rec_excel_s}** item(ns) desta fatura foram classificados automaticamente pelas suas regras aprendidas!")
-                    
+
+                    st.caption("💡 Marque a caixa **🗑️ Excluir** em qualquer linha que não deva entrar na fatura (ex.: pagamento da fatura anterior) antes de salvar.")
                     # Cria a visualização estilo fatura interativa
                     config_colunas = {
+                        "Excluir": st.column_config.CheckboxColumn("🗑️ Excluir", default=False, help="Marque para excluir este lançamento antes de salvar a fatura."),
                         "Subcategoria": st.column_config.SelectboxColumn("Categoria (Ícone) 🏷️", options=TODAS_SUBCATEGORIAS, required=True),
                         "Categoria": st.column_config.SelectboxColumn("Regra 50/30/20", options=["Necessidade (50%)", "Desejo (30%)", "Investimento (20%)", "Renda (Não se aplica)"], required=True),
                         "Tipo": st.column_config.SelectboxColumn("Tipo", options=["Despesa", "Receita"], required=True),
@@ -505,48 +528,68 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                         "Parcela": st.column_config.TextColumn("Parcela", disabled=True),
                         "Descrição": st.column_config.TextColumn("Descrição (Editável)")
                     }
-                    
+
                     df_final = st.data_editor(df_editor, column_config=config_colunas, width="stretch", hide_index=True, key=f"editor_{arquivo.name}")
-                    
+                    mask_exc_ex = df_final["Excluir"].fillna(False).astype(bool) if "Excluir" in df_final.columns else pd.Series(False, index=df_final.index)
+                    df_validos_ex = df_final[~mask_exc_ex].copy()
+                    qtd_marc_exc_ex = int(mask_exc_ex.sum())
+                    soma_total = df_validos_ex[df_validos_ex['Tipo'] == 'Despesa']['Valor'].sum() - df_validos_ex[df_validos_ex['Tipo'] == 'Receita']['Valor'].sum() if ('Tipo' in df_validos_ex.columns and not df_validos_ex.empty) else (df_validos_ex['Valor'].sum() if not df_validos_ex.empty else 0.0)
+
+                    col_tot_e, col_rm_e = st.columns([2.0, 1.2], vertical_alignment="center")
+                    with col_tot_e:
+                        st.markdown(f"**Total a Salvar:** `R$ {soma_total:,.2f}` ({len(df_validos_ex)} lançamentos)".replace(",", "X").replace(".", ",").replace("X", "."))
+                    with col_rm_e:
+                        if st.button(
+                            f"🗑️ Excluir Marcados ({qtd_marc_exc_ex})",
+                            disabled=(qtd_marc_exc_ex == 0),
+                            use_container_width=True,
+                            key=f"btn_rm_marc_ex_{arquivo.name}",
+                        ):
+                            st.session_state[cache_key_excel] = df_validos_ex.reset_index(drop=True)
+                            st.rerun()
+
                     projetar_parcelas = st.checkbox("Projetar parcelas futuras automaticamente? (Cuidado com faturas antigas repetidas)", value=False, key=f"chk_proj_{arquivo.name}")
                     data_pagamento_fatura = st.date_input("Qual é a data real de pagamento/vencimento desta fatura?", key=f"data_pgto_{arquivo.name}")
-                    
-                    if st.button("💳 Salvar Fatura no Banco de Dados", type="primary", key=f"btn_salvar_{arquivo.name}"):
-                        protocolo = str(uuid.uuid4())[:8].upper()
-                        
-                        banco_cartao = "Cartão Itaú"
-                        for idx, row_f in df_final.iterrows():
-                            tipo = row_f['Tipo']
-                            desc = row_f['Descrição']
-                            cat = row_f['Categoria']
-                            subcat = row_f.get('Subcategoria', inferir_subcategoria_icone(desc, tipo, cat))
-                            valor = float(row_f['Valor']) # Força o tipo float nativo do Python!
-                            data_venc_str = row_f['Data']
-                            parcela_txt = row_f['Parcela']
-                            
-                            # Salva a parcela atual
-                            inserir_lancamento(tipo, desc, valor, data_venc_str, cat, banco_cartao, "Pago", protocolo, str(data_pagamento_fatura), subcategoria=subcat)
-                            if idx in df_editor.index:
-                                orig_fe = df_editor.loc[idx]
-                                if str(cat) != str(orig_fe.get('Categoria', '')) or str(subcat) != str(orig_fe.get('Subcategoria', '')) or str(tipo) != str(orig_fe.get('Tipo', '')):
-                                    database.aprender_regra_classificacao(user_id, desc, valor, tipo, subcat, cat)
-                            
-                            # Projeta as futuras se tiver parcela ex: 1/4
-                            if projetar_parcelas and parcela_txt != "-":
-                                try:
-                                    atual, total = map(int, parcela_txt.split('/'))
-                                    if atual < total:
-                                        data_obj = pd.to_datetime(data_venc_str)
-                                        for p in range(atual + 1, total + 1):
-                                            data_futura = data_obj + relativedelta(months=p - atual)
-                                            desc_futura = f"{desc} (Parcela {p}/{total})"
-                                            inserir_lancamento(tipo, desc_futura, valor, data_futura.strftime('%Y-%m-%d'), cat, banco_cartao, "A Pagar", protocolo, data_futura.strftime('%Y-%m-%d'), subcategoria=subcat)
-                                except Exception as e:
-                                    st.error(f"Erro ao projetar parcela de {desc}: {e}")
-                                    
-                        st.success(f"Fatura '{arquivo.name}' importada e gravada com sucesso!")
-                        if cache_key_excel in st.session_state:
-                            del st.session_state[cache_key_excel]
+
+                    if st.button("💳 Salvar Fatura", type="primary", key=f"btn_salvar_{arquivo.name}"):
+                        if df_validos_ex.empty:
+                            st.warning("⚠️ Todos os lançamentos foram marcados para exclusão. Desmarque ao menos um item para salvar.")
+                        else:
+                            protocolo = str(uuid.uuid4())[:8].upper()
+                            banco_cartao = "Cartão Itaú"
+                            for idx, row_f in df_validos_ex.iterrows():
+                                tipo = row_f['Tipo']
+                                desc = row_f['Descrição']
+                                cat = row_f['Categoria']
+                                subcat = row_f.get('Subcategoria', inferir_subcategoria_icone(desc, tipo, cat))
+                                valor = float(row_f['Valor'])
+                                data_venc_str = row_f['Data']
+                                parcela_txt = row_f['Parcela']
+
+                                inserir_lancamento(tipo, desc, valor, data_venc_str, cat, banco_cartao, "Pago", protocolo, str(data_pagamento_fatura), subcategoria=subcat)
+                                if idx in df_editor.index:
+                                    orig_fe = df_editor.loc[idx]
+                                    if str(cat) != str(orig_fe.get('Categoria', '')) or str(subcat) != str(orig_fe.get('Subcategoria', '')) or str(tipo) != str(orig_fe.get('Tipo', '')):
+                                        database.aprender_regra_classificacao(user_id, desc, valor, tipo, subcat, cat)
+
+                                if projetar_parcelas and parcela_txt != "-":
+                                    try:
+                                        atual, total = map(int, parcela_txt.split('/'))
+                                        if atual < total:
+                                            data_obj = pd.to_datetime(data_venc_str)
+                                            for p in range(atual + 1, total + 1):
+                                                data_futura = data_obj + relativedelta(months=p - atual)
+                                                desc_futura = f"{desc} (Parcela {p}/{total})"
+                                                inserir_lancamento(tipo, desc_futura, valor, data_futura.strftime('%Y-%m-%d'), cat, banco_cartao, "A Pagar", protocolo, data_futura.strftime('%Y-%m-%d'), subcategoria=subcat)
+                                    except Exception as e:
+                                        st.error(f"Erro ao projetar parcela de {desc}: {e}")
+
+                            st.session_state["msg_fatura_salva_com"] = (
+                                f"✅ Fatura '{arquivo.name}' ({len(df_validos_ex)} lançamentos • R$ {soma_total:,.2f}) importada e gravada com sucesso!"
+                            )
+                            if cache_key_excel in st.session_state:
+                                del st.session_state[cache_key_excel]
+                            st.rerun()
                 else:
                     st.info("Nenhuma despesa válida encontrada.")
                 

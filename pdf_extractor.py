@@ -43,10 +43,19 @@ TERMOS_IGNORAR_FATURA = (
     "PAGAMENTO DE FATURA",
     "PAGAMENTO RECEBIDO",
     "PAGAMENTO EFETUADO",
+    "PAGAMENTO VIA CONTA",
+    "PAGAMENTO EM CONTA",
+    "PAGAMENTO CONTA",
+    "PAGAMENTO PIX",
+    "PAGAMENTO BOLETO",
+    "PAGAMENTO ONLINE",
+    "PAGAMENTO ON LINE",
     "PAGAMENTO EM",
     "PAGAMENTO DA FATURA",
     "PGTO FATURA",
     "PAGTO FATURA",
+    "PGTO VIA CONTA",
+    "PAGTO VIA CONTA",
     "SALDO ANTERIOR",
     "SALDO DESTA FATURA",
     "SALDO FINANCIADO",
@@ -675,7 +684,24 @@ def extrair_dados_santander(arquivo_pdf, senha: str | None = None):
                     desc = desc.strip()
                     
                     desc_upper = desc.upper()
-                    if "PAGAMENTO DE FATURA" in desc_upper or "SALDO ANTERIOR" in desc_upper or "VALOR TOTAL" in desc_upper:
+                    if any(
+                        termo_ign in desc_upper
+                        for termo_ign in (
+                            "PAGAMENTO DE FATURA",
+                            "PAGAMENTO VIA CONTA",
+                            "PAGAMENTO EM CONTA",
+                            "PAGAMENTO CONTA",
+                            "PAGAMENTO RECEBIDO",
+                            "PAGAMENTO EFETUADO",
+                            "PAGAMENTO DA FATURA",
+                            "PAGAMENTO PIX",
+                            "PAGAMENTO BOLETO",
+                            "PAGAMENTO ONLINE",
+                            "PAGAMENTO ON LINE",
+                            "SALDO ANTERIOR",
+                            "VALOR TOTAL",
+                        )
+                    ):
                         continue
                         
                     try:
