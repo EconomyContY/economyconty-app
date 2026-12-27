@@ -1069,7 +1069,7 @@ CONFIG_COMERCIAL_PADRAO = {
     "parcela_vip": "12x de R$ 29,82",
     "whatsapp_comercial": "5561996104437",
     "email_contato": "fbconsulte@economyconty.com.br",
-    "site_oficial": "https://fbconsulte.com.br",
+    "site_oficial": "https://economyconty-emanuela-freires.emanuela-freimed.chatgpt.site/",
     "link_checkout_mensal": "",
     "link_checkout_anual": "",
     "link_checkout_vip": "",

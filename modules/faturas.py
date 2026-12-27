@@ -22,6 +22,67 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
     TODAS_SUBCATEGORIAS = database.TODAS_SUBCATEGORIAS
     inferir_subcategoria_icone = database.inferir_subcategoria_icone
 
+    def _render_form_inserir_faltante(
+        cache_key_alvo: str,
+        editor_key_alvo: str,
+        df_base_atual: pd.DataFrame,
+        data_padrao_ddmm: str,
+        diff_sugerida: float | None = None,
+        sufixo_key: str = "pdf",
+    ):
+        _val_ini_sug = round(float(diff_sugerida), 2) if (diff_sugerida is not None and float(diff_sugerida) >= 0.01) else 0.01
+        _titulo_exp = "➕ Inserir Lançamento Faltante na Fatura (ex.: IOF Internacional, Anuidade ou item não reconhecido)"
+        if diff_sugerida is not None and float(diff_sugerida) > 0.05:
+            _dfmt = f"R$ {float(diff_sugerida):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+            _titulo_exp = f"➕ Inserir Lançamento Faltante (diferença detectada: {_dfmt})"
+
+        with st.expander(_titulo_exp, expanded=False):
+            st.caption("Faltou algum item da fatura (como **IOF de compra internacional**, anuidade, tarifa ou compra não lida)? Cadastre abaixo para somar na prévia antes de salvar.")
+            with st.form(f"form_add_faltante_{sufixo_key}", clear_on_submit=True):
+                cf1, cf2, cf3 = st.columns([0.85, 2.2, 1.0])
+                with cf1:
+                    f_data = st.text_input("Data (DD/MM)", value=data_padrao_ddmm, placeholder="Ex: 15/12")
+                with cf2:
+                    f_desc = st.text_input("Descrição *", placeholder="Ex: IOF Compra Internacional, Anuidade, Juros...")
+                with cf3:
+                    f_valor = st.number_input("Valor (R$) *", min_value=0.01, value=_val_ini_sug, step=0.01, format="%.2f")
+
+                cf4, cf5, cf6, cf7 = st.columns([0.9, 1.35, 1.45, 0.75])
+                with cf4:
+                    f_tipo = st.selectbox("Tipo", ["Despesa", "Receita"], index=0)
+                with cf5:
+                    f_cat = st.selectbox(
+                        "Regra 50/30/20",
+                        ["Necessidade (50%)", "Desejo (30%)", "Investimento (20%)", "Renda (Não se aplica)"],
+                        index=0,
+                    )
+                with cf6:
+                    _idx_imp = TODAS_SUBCATEGORIAS.index("🏛️ Impostos & Taxas") if "🏛️ Impostos & Taxas" in TODAS_SUBCATEGORIAS else 0
+                    f_sub = st.selectbox("Categoria (Ícone) 🏷️", options=TODAS_SUBCATEGORIAS, index=_idx_imp)
+                with cf7:
+                    f_parc = st.text_input("Parcela", value="-", placeholder="Ex: 1/3")
+
+                if st.form_submit_button("➕ Adicionar à Prévia da Fatura", use_container_width=True):
+                    if not str(f_desc or "").strip():
+                        st.warning("⚠️ Informe a descrição do lançamento faltante (ex.: IOF Compra Internacional).")
+                    else:
+                        _cat_final = "Renda (Não se aplica)" if f_tipo == "Receita" else f_cat
+                        _nova_linha = pd.DataFrame([{
+                            "Excluir": False,
+                            "Data": str(f_data or data_padrao_ddmm).strip() or data_padrao_ddmm,
+                            "Descrição": str(f_desc).strip(),
+                            "Parcela": str(f_parc or "-").strip() or "-",
+                            "Valor": round(float(f_valor), 2),
+                            "Tipo": f_tipo,
+                            "Categoria": _cat_final,
+                            "Subcategoria": f_sub or inferir_subcategoria_icone(f_desc, f_tipo, _cat_final),
+                        }])
+                        _df_novo = pd.concat([df_base_atual.reset_index(drop=True), _nova_linha], ignore_index=True)
+                        st.session_state[cache_key_alvo] = _df_novo
+                        st.session_state.pop(editor_key_alvo, None)
+                        st.toast(f"✅ '{str(f_desc).strip()}' adicionado à prévia da fatura!")
+                        st.rerun()
+
     from ui_components import render_cabecalho_pagina
     render_cabecalho_pagina(
         icone="💳",
@@ -343,7 +404,22 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                             key=f"btn_rm_marc_pdf_{arquivo.name}",
                         ):
                             st.session_state[cache_key_pdf] = df_validos_pdf.reset_index(drop=True)
+                            st.session_state.pop(f"editor_pdf_{arquivo.name}", None)
                             st.rerun()
+
+                    _dt_ref_falt_pdf = (
+                        pd.to_datetime(venc_salvo).strftime("%d/%m")
+                        if venc_salvo else date.today().strftime("%d/%m")
+                    )
+                    _diff_sug_pdf = round(float(total_fat_det) - float(soma_total), 2) if total_fat_det else None
+                    _render_form_inserir_faltante(
+                        cache_key_alvo=cache_key_pdf,
+                        editor_key_alvo=f"editor_pdf_{arquivo.name}",
+                        df_base_atual=df_final,
+                        data_padrao_ddmm=_dt_ref_falt_pdf,
+                        diff_sugerida=_diff_sug_pdf,
+                        sufixo_key=f"pdf_{arquivo.name}",
+                    )
 
                     c_pdf_b1, c_pdf_b2 = st.columns([1.3, 1.0])
                     with c_pdf_b1:
@@ -565,7 +641,17 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                             key=f"btn_rm_marc_ex_{arquivo.name}",
                         ):
                             st.session_state[cache_key_excel] = df_validos_ex.reset_index(drop=True)
+                            st.session_state.pop(f"editor_{arquivo.name}", None)
                             st.rerun()
+
+                    _render_form_inserir_faltante(
+                        cache_key_alvo=cache_key_excel,
+                        editor_key_alvo=f"editor_{arquivo.name}",
+                        df_base_atual=df_final,
+                        data_padrao_ddmm=date.today().strftime("%d/%m"),
+                        diff_sugerida=None,
+                        sufixo_key=f"ex_{arquivo.name}",
+                    )
 
                     projetar_parcelas = st.checkbox("Projetar parcelas futuras automaticamente? (Cuidado com faturas antigas repetidas)", value=False, key=f"chk_proj_{arquivo.name}")
                     data_pagamento_fatura = st.date_input("Qual é a data real de pagamento/vencimento desta fatura?", key=f"data_pgto_{arquivo.name}")

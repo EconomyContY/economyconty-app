@@ -2090,10 +2090,12 @@ elif "Central de Dúvidas" in menu or "Fale com a Manu" in menu:
     _url_wpp_duv = f"https://wa.me/{_wpp_dig_duv}?text={_url_quote_duv(_saud_wpp)}"
 
     _email_duv = str(_cfg_duv_com.get("email_contato") or "fbconsulte@economyconty.com.br").strip()
-    _site_duv = str(_cfg_duv_com.get("site_oficial") or "https://fbconsulte.com.br").strip()
+    _site_duv = str(_cfg_duv_com.get("site_oficial") or "https://economyconty-emanuela-freires.emanuela-freimed.chatgpt.site/").strip()
+    if _site_duv in ("", "https://fbconsulte.com.br", "fbconsulte.com.br"):
+        _site_duv = "https://economyconty-emanuela-freires.emanuela-freimed.chatgpt.site/"
     if _site_duv and not _site_duv.startswith(("http://", "https://")):
         _site_duv = "https://" + _site_duv
-    _site_exib = _site_duv.replace("https://", "").replace("http://", "").rstrip("/")
+    _site_exib = "Site Oficial EconomyContY • Emanuela Freires"
 
     c_duv1, c_duv2, c_duv3 = st.columns(3, gap="medium")
 
@@ -2165,7 +2167,8 @@ elif "Central de Dúvidas" in menu or "Fale com a Manu" in menu:
             "Sim! Cada usuário acessa exclusivamente os próprios registros, as senhas são protegidas com criptografia **Argon2id** e você pode exportar ou excluir sua conta a qualquer momento em **⚙️ Configurações** (LGPD)."
         )
 
-    render_footer_economyconty(st)
+    from utils import render_footer_economyconty
+    render_footer_economyconty()
 
 elif "Guia" in menu:
     render_cabecalho_pagina(
@@ -2903,8 +2906,8 @@ elif "Minha Conta" in menu:
             with c_ct2:
                 in_site_com = st.text_input(
                     "🌐 Site Oficial (convite na Central de Dúvidas):",
-                    value=cfg_atual_adm.get("site_oficial", "https://fbconsulte.com.br"),
-                    placeholder="Ex: https://fbconsulte.com.br"
+                    value=cfg_atual_adm.get("site_oficial", "https://economyconty-emanuela-freires.emanuela-freimed.chatgpt.site/"),
+                    placeholder="Ex: https://economyconty-emanuela-freires.emanuela-freimed.chatgpt.site/"
                 )
             if st.form_submit_button("💾 SALVAR CONFIGURAÇÕES COMERCIAIS & LINKS DE VENDA", use_container_width=True):
                 _db_cfg_adm.salvar_config_comercial({
