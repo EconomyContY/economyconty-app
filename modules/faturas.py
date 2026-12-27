@@ -285,6 +285,7 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                         st.session_state[cache_key_meta] = {
                             "banco": res_pdf.get("banco_detectado", "Cartão de Crédito (PDF)"),
                             "vencimento": res_pdf.get("vencimento"),
+                            "total_fatura_detectado": res_pdf.get("total_fatura_detectado"),
                             "metodo": res_pdf.get("metodo", "universal_texto"),
                             "qtd_rec": qtd_rec_pdf,
                         }
@@ -293,6 +294,7 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                     meta_pdf = st.session_state.get(cache_key_meta, {})
                     banco_det = meta_pdf.get("banco", "Cartão de Crédito (PDF)")
                     venc_salvo = meta_pdf.get("vencimento")
+                    total_fat_det = meta_pdf.get("total_fatura_detectado")
                     qtd_rec_pdf_s = meta_pdf.get("qtd_rec", 0)
 
                     st.write(f"### 🧾 Fatura: {arquivo.name}")
@@ -323,7 +325,16 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                     soma_total = df_validos_pdf[df_validos_pdf['Tipo'] == 'Despesa']['Valor'].sum() - df_validos_pdf[df_validos_pdf['Tipo'] == 'Receita']['Valor'].sum() if ('Tipo' in df_validos_pdf.columns and not df_validos_pdf.empty) else (df_validos_pdf['Valor'].sum() if not df_validos_pdf.empty else 0.0)
                     col_tot_p, col_rm_p = st.columns([2.0, 1.2], vertical_alignment="center")
                     with col_tot_p:
-                        st.markdown(f"**Total a Salvar:** `R$ {soma_total:,.2f}` ({len(df_validos_pdf)} lançamentos)".replace(",", "X").replace(".", ",").replace("X", "."))
+                        _lbl_tot_p = f"**Total a Salvar:** `R$ {soma_total:,.2f}` ({len(df_validos_pdf)} lançamentos)".replace(",", "X").replace(".", ",").replace("X", ".")
+                        if total_fat_det:
+                            _diff_f = round(float(total_fat_det) - float(soma_total), 2)
+                            _tot_pdf_fmt = f"R$ {float(total_fat_det):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+                            if abs(_diff_f) <= 0.05:
+                                _lbl_tot_p += f" • ✅ Bate 100% com o total da fatura ({_tot_pdf_fmt})"
+                            else:
+                                _diff_fmt = f"R$ {abs(_diff_f):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+                                _lbl_tot_p += f" • ⚠️ Total impresso na fatura: `{_tot_pdf_fmt}` (diferença: `{_diff_fmt}`)"
+                        st.markdown(_lbl_tot_p)
                     with col_rm_p:
                         if st.button(
                             f"🗑️ Excluir Marcados ({qtd_marc_exc_pdf})",
@@ -446,7 +457,12 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                     # Filtra apenas o que é gasto válido
                     df_fatura = df_fatura[df_fatura[col_valor].notna()]
                     df_fatura = df_fatura[df_fatura[col_valor] != 'Valor']
-                    df_fatura = df_fatura[~df_fatura[col_desc].astype(str).str.contains("Pagamento", case=False, na=False)] # Ignora pagamentos de fatura
+                    df_fatura = df_fatura[~df_fatura[col_desc].astype(str).str.contains(
+                        r"Pagamento\s+(?:de\s+fatura|da\s+fatura|efetuado|recebido|via\s+conta|em\s+conta|pix|boleto|online)",
+                        case=False,
+                        na=False,
+                        regex=True,
+                    )]
                     
                     despesas_fatura = []
                     qtd_rec_excel = 0
@@ -459,7 +475,10 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                         if isinstance(val_raw, (int, float)):
                             val_num = float(val_raw)
                         else:
-                            val_num = pd.to_numeric(str(val_raw).replace('.', '').replace(',', '.'), errors='coerce')
+                            val_txt = str(val_raw).replace("R$", "").replace("\xa0", "").strip()
+                            if "," in val_txt:
+                                val_txt = val_txt.replace(".", "").replace(",", ".")
+                            val_num = pd.to_numeric(val_txt, errors='coerce')
                             
                         if pd.isna(val_num) or val_num == 0:
                             continue

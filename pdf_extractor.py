@@ -45,12 +45,14 @@ TERMOS_IGNORAR_FATURA = (
     "PAGAMENTO EFETUADO",
     "PAGAMENTO VIA CONTA",
     "PAGAMENTO EM CONTA",
+    "PAGAMENTO EM LOTERICA",
+    "PAGAMENTO EM LOTÉRICA",
+    "PAGAMENTO EM DINHEIRO",
     "PAGAMENTO CONTA",
     "PAGAMENTO PIX",
     "PAGAMENTO BOLETO",
     "PAGAMENTO ONLINE",
     "PAGAMENTO ON LINE",
-    "PAGAMENTO EM",
     "PAGAMENTO DA FATURA",
     "PGTO FATURA",
     "PAGTO FATURA",
@@ -61,15 +63,25 @@ TERMOS_IGNORAR_FATURA = (
     "SALDO FINANCIADO",
     "VALOR TOTAL",
     "TOTAL DA FATURA",
+    "TOTAL DESTA FATURA",
     "TOTAL A PAGAR",
     "TOTAL DE COMPRAS",
     "TOTAL DOS LANÇAMENTOS",
     "TOTAL DOS LANCAMENTOS",
+    "TOTAL LANÇAMENTOS",
+    "TOTAL LANCAMENTOS",
     "TOTAL NACIONAL",
     "TOTAL INTERNACIONAL",
     "TOTAL PARCELADO",
     "TOTAL DO CARTÃO",
     "TOTAL DO CARTAO",
+    "LANÇAMENTOS ATUAIS",
+    "LANCAMENTOS ATUAIS",
+    "PRÓXIMA FATURA",
+    "PROXIMA FATURA",
+    "PRÓXIMAS FATURAS",
+    "PROXIMAS FATURAS",
+    "DEMAIS FATURAS",
     "SUBTOTAL",
     "LIMITE TOTAL",
     "LIMITE DISPONÍVEL",
@@ -89,6 +101,10 @@ TERMOS_IGNORAR_FATURA = (
     "TAXA DE JUROS",
     "ROTATIVO",
     "PARCELAMENTO DE FATURA",
+    "PARCELAMENTO DA FATURA",
+    "OPÇÕES DE PARCELAMENTO",
+    "OPCOES DE PARCELAMENTO",
+    "PARCELAS FIXAS",
     "CÓDIGO DE BARRAS",
     "CODIGO DE BARRAS",
     "LINHA DIGITÁVEL",
@@ -240,8 +256,26 @@ def _parse_valor_fatura_brl(val_str: str) -> float | None:
         return None
 
 
+def extrair_total_fatura_texto(texto: str) -> float | None:
+    """Extrai o valor total impresso na fatura PDF (para conferência com a soma extraída)."""
+    if not texto:
+        return None
+    t = str(texto)
+    padroes = [
+        r"(?:Total\s+desta\s+fatura|Total\s+da\s+fatura|Valor\s+total\s+da\s+fatura|Total\s+a\s+pagar|\(\=\)\s*Saldo\s+Desta\s+Fatura)\s*[:\-]?\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})",
+        r"(?:Total\s+desta\s+fatura|Total\s+da\s+fatura|Total\s+a\s+pagar)\s*\n\s*(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})",
+    ]
+    for pad in padroes:
+        m = re.search(pad, t, flags=re.IGNORECASE)
+        if m:
+            val = _parse_valor_fatura_brl(m.group(1))
+            if val is not None and val > 0:
+                return round(val, 2)
+    return None
+
+
 def _extrair_parcela_e_limpar(desc: str) -> tuple[str, str]:
-    """Detecta indicação de parcela (02/10, Parcela 2 de 10, PARC 2/6) na descrição."""
+    """Detecta indicação de parcela (02/10, LOJA02/10, Parcela 2 de 10, PARC 2/6) na descrição."""
     d = str(desc or "").strip()
     m1 = re.search(r"(?:Parcela|Parc\.?)\s*(\d{1,2})\s*(?:de|/)\s*(\d{1,2})", d, flags=re.IGNORECASE)
     if m1:
@@ -253,6 +287,13 @@ def _extrair_parcela_e_limpar(desc: str) -> tuple[str, str]:
         a, b = int(m2.group(1)), int(m2.group(2))
         if 1 <= a <= b <= 48 and b > 1:
             return d, f"{a}/{b}"
+    # Padrão comum em faturas Itaú: parcela colada no final do nome do estabelecimento (ex.: AMAZON BR03/10)
+    m3 = re.search(r"([A-Za-zÀ-ÿ\*\.])(\d{2})/(\d{2})\s*$", d)
+    if m3:
+        a, b = int(m3.group(2)), int(m3.group(3))
+        if 1 <= a <= b <= 48 and b > 1:
+            d_sep = re.sub(r"([A-Za-zÀ-ÿ\*\.])(\d{2}/\d{2})\s*$", r"\1 \2", d)
+            return d_sep.strip(), f"{a}/{b}"
     return d, "-"
 
 
@@ -260,6 +301,12 @@ def _linha_eh_ruido_fatura(desc_upper: str) -> bool:
     if not desc_upper or len(desc_upper) < 2:
         return True
     if any(termo in desc_upper for termo in TERMOS_IGNORAR_FATURA):
+        return True
+    # Ignora linhas de simulação de parcelamento de fatura (ex: "3x de R$ 250,00" ou "ENTRADA + 5X")
+    if re.search(r"\b\d{1,2}\s*X\s+DE\b|\bENTRADA\s*\+\s*\d{1,2}\s*X\b", desc_upper):
+        return True
+    # Ignora cabeçalhos de resumo de cartão (ex: "CARTÃO FINAL 1234" sem estabelecimento)
+    if re.fullmatch(r"(?:CART[ÃA]O|FINAL|TITULAR|ADICIONAL|VIRTUAL|\d|\s|\*|\-|\.)+", desc_upper):
         return True
     if re.fullmatch(r"[\d\s\.,\-\/\*\$R]+", desc_upper):
         return True
@@ -284,74 +331,218 @@ def _normalizar_data_curta(data_raw: str) -> str | None:
     return None
 
 
+def _palavras_para_linhas_ordenadas(words: list[dict], tolerancia_y: float = 3.5) -> list[str]:
+    """Reconstrói linhas de texto a partir de palavras com coordenadas (top, x0)."""
+    if not words:
+        return []
+    ordenadas = sorted(words, key=lambda w: (round(float(w.get("top", 0.0)), 1), float(w.get("x0", 0.0))))
+    linhas_grupos: list[list[dict]] = []
+    for w in ordenadas:
+        top = float(w.get("top", 0.0))
+        if not linhas_grupos:
+            linhas_grupos.append([w])
+            continue
+        top_ref = sum(float(item.get("top", 0.0)) for item in linhas_grupos[-1]) / len(linhas_grupos[-1])
+        if abs(top - top_ref) <= tolerancia_y:
+            linhas_grupos[-1].append(w)
+        else:
+            linhas_grupos.append([w])
+
+    linhas_txt: list[str] = []
+    for grupo in linhas_grupos:
+        grupo_ord = sorted(grupo, key=lambda item: float(item.get("x0", 0.0)))
+        partes = [str(item.get("text", "")).strip() for item in grupo_ord if str(item.get("text", "")).strip()]
+        if partes:
+            linhas_txt.append(" ".join(partes))
+    return linhas_txt
+
+
+def _extrair_texto_pagina_com_colunas(pagina) -> str:
+    """
+    Detecta automaticamente layouts de 2 colunas lado a lado (muito comuns em faturas PDF
+    do Itaú, Bradesco, Banco do Brasil, Caixa e Santander) usando as coordenadas X/Y das
+    palavras e reconstrói primeiro a coluna esquerda e depois a coluna direita sem misturar linhas.
+    """
+    try:
+        words = pagina.extract_words(keep_blank_chars=False, use_text_flow=False, x_tolerance=2, y_tolerance=3) or []
+    except Exception:
+        return pagina.extract_text() or ""
+
+    largura = float(getattr(pagina, "width", 0.0) or 0.0)
+    if len(words) < 12 or largura < 250.0:
+        return "\n".join(_palavras_para_linhas_ordenadas(words)) if words else (pagina.extract_text() or "")
+
+    # Procura o melhor divisor vertical (gutter) na faixa 32% a 68% da largura da página
+    melhor_x = largura * 0.50
+    menor_cruz = len(words) + 1
+    x_ini = int(largura * 0.32)
+    x_fim = int(largura * 0.68)
+    for x_cand in range(x_ini, x_fim + 1, 4):
+        cruz = sum(1 for w in words if float(w["x0"]) < x_cand < float(w["x1"]))
+        # Em empate de cruzamentos, prefere o divisor mais próximo do centro (50%)
+        if cruz < menor_cruz or (cruz == menor_cruz and abs(x_cand - largura * 0.50) < abs(melhor_x - largura * 0.50)):
+            menor_cruz = cruz
+            melhor_x = float(x_cand)
+
+    # Descarta palavras muito largas (faixas de título que cruzam a página toda) na avaliação de colunas
+    palavras_normais = [w for w in words if (float(w["x1"]) - float(w["x0"])) < largura * 0.48]
+    col_esq = [w for w in palavras_normais if (float(w["x0"]) + float(w["x1"])) / 2.0 < melhor_x]
+    col_dir = [w for w in palavras_normais if (float(w["x0"]) + float(w["x1"])) / 2.0 >= melhor_x]
+
+    re_val_rapido = re.compile(r"^\(?[-−–+]?(?:R\$)?\d{1,3}(?:\.\d{3})*,\d{2}[-−–CD]?\)?$")
+    vals_esq = sum(1 for w in col_esq if re_val_rapido.match(str(w.get("text", "")).strip()))
+    vals_dir = sum(1 for w in col_dir if re_val_rapido.match(str(w.get("text", "")).strip()))
+
+    re_data_rapida = re.compile(r"^\d{2}/\d{2}(?:/\d{2,4})?$")
+    datas_esq = sum(1 for w in col_esq if re_data_rapida.match(str(w.get("text", "")).strip()))
+    datas_dir = sum(1 for w in col_dir if re_data_rapida.match(str(w.get("text", "")).strip()))
+
+    eh_duas_colunas = (
+        len(col_esq) >= 6
+        and len(col_dir) >= 6
+        and (
+            (datas_esq >= 1 and datas_dir >= 1 and vals_esq >= 1 and vals_dir >= 1)
+            or (menor_cruz <= max(3, int(len(words) * 0.08)) and (vals_esq >= 1 or vals_dir >= 1))
+        )
+    )
+
+    if eh_duas_colunas:
+        linhas_esq = _palavras_para_linhas_ordenadas(col_esq)
+        linhas_dir = _palavras_para_linhas_ordenadas(col_dir)
+        return "\n".join(linhas_esq + [""] + linhas_dir)
+
+    return "\n".join(_palavras_para_linhas_ordenadas(words))
+
+
+def _limpar_e_montar_item_fatura(data_raw: str, desc_raw: str, val_raw: str) -> dict | None:
+    data_curta = _normalizar_data_curta(data_raw)
+    if not data_curta:
+        return None
+
+    desc_limpa = re.sub(r"\s+", " ", str(desc_raw or "")).strip(" -|•:")
+    # Remove valores intermediários de moeda estrangeira / cotação (ex.: "US$ 12,00" ou "10,99 5,80" no final)
+    desc_limpa = re.sub(r"\b(?:US\$|USD|EUR|GBP)\s*[\d\.,]+", "", desc_limpa, flags=re.IGNORECASE).strip()
+    desc_limpa = re.sub(r"(?:\s+\d{1,3}(?:\.\d{3})*,\d{2,4}){1,2}\s*$", "", desc_limpa).strip()
+    desc_limpa = re.sub(r"\s*R\$\s*$", "", desc_limpa, flags=re.IGNORECASE).strip()
+
+    if _linha_eh_ruido_fatura(desc_limpa.upper()):
+        return None
+
+    val_num = _parse_valor_fatura_brl(val_raw)
+    if val_num is None or abs(val_num) < 0.01 or abs(val_num) > 500000.0:
+        return None
+
+    desc_final, parcela_str = _extrair_parcela_e_limpar(desc_limpa)
+    eh_credito = (val_num < 0) or any(k in desc_final.upper() for k in TERMOS_CREDITO_ESTORNO)
+    tipo_lanc = "Receita" if eh_credito else "Despesa"
+
+    return {
+        "Data": data_curta,
+        "Descrição": desc_final,
+        "Parcela": parcela_str,
+        "Valor": round(abs(val_num), 2),
+        "Tipo": tipo_lanc,
+    }
+
+
 def extrair_lancamentos_texto_fatura_universal(texto: str) -> list[dict]:
     """
     Parser universal determinístico para faturas de cartão em PDF de qualquer banco brasileiro
     (Nubank, Itaú, Santander, Bradesco, Banco do Brasil, Caixa, Inter, C6, BTG, XP, Sicredi, etc.).
+    Suporta layout de 1 ou 2 colunas, múltiplos lançamentos por linha, lançamentos quebrados
+    em 2 linhas, parcelas coladas no nome, compras internacionais e valores com sinal separado.
     """
     if not texto:
         return []
 
     resultados: list[dict] = []
 
-    # Regex captura segmentos: DATA + DESCRIÇÃO + [PARCELA opcional] + VALOR BRL
-    # Suporta: DD/MM, DD/MM/AA, DD/MM/AAAA e DD MMM (Nubank/Inter/C6)
     regex_data = r"(?:\d{2}/\d{2}(?:/\d{2,4})?|\d{1,2}\s+(?:JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)(?:\s+\d{2,4})?)"
-    regex_valor = r"(?:\(?[-−–+]?\s*(?:R\$\s*)?\d{1,3}(?:\.\d{3})*,\d{2}\s*(?:[-−–]|[CD])?\)?|\(?[-−–+]?\s*(?:R\$\s*)?\d+,\d{2}\s*(?:[-−–]|[CD])?\)?)"
-    padrao_item = re.compile(
-        rf"({regex_data})\s+(.+?)\s+({regex_valor})(?=\s+(?:{regex_data})\s|\s*$)",
+    regex_valor = r"(?:\(?[-−–+]?\s*(?:R\$\s*)?[-−–+]?\s*\d{1,3}(?:\.\d{3})*,\d{2}\s*(?:[-−–]|[CD])?\)?|\(?[-−–+]?\s*(?:R\$\s*)?[-−–+]?\s*\d+,\d{2}\s*(?:[-−–]|[CD])?\)?)"
+
+    re_so_data = re.compile(rf"^\s*({regex_data})\s*$", flags=re.IGNORECASE)
+    re_so_valor = re.compile(rf"^\s*({regex_valor})\s*$", flags=re.IGNORECASE)
+    re_data_e_desc_sem_val = re.compile(rf"^\s*({regex_data})\s+([A-Za-zÀ-ÿ0-9\*].{{2,}})$", flags=re.IGNORECASE)
+    re_linha_completa = re.compile(rf"^\s*({regex_data})\s+(.+?)\s+({regex_valor})\s*$", flags=re.IGNORECASE)
+    # Captura 1 ou mais blocos DATA + DESCRIÇÃO + VALOR mesmo quando há texto solto de outra coluna depois
+    re_multi_item = re.compile(
+        rf"(?:^|(?<=\s))({regex_data})\s+(.+?)\s+({regex_valor})(?=\s|$)",
         flags=re.IGNORECASE,
     )
+    re_tem_valor = re.compile(regex_valor, flags=re.IGNORECASE)
 
+    linhas_limpas: list[str] = []
     for linha_raw in str(texto).split("\n"):
         linha = re.sub(r"\s+", " ", linha_raw.replace("\xa0", " ")).strip()
-        if len(linha) < 8:
+        if not linha:
             continue
-
-        # Remove cabeçalhos colados na mesma linha
         for lixo in (
             "DATA DESCRIÇÃO VALOR",
             "DATA DESCRICAO VALOR",
+            "DATA ESTABELECIMENTO VALOR EM R$",
             "DATA ESTABELECIMENTO VALOR",
             "DATA LANÇAMENTO VALOR",
             "DATA LANCAMENTO VALOR",
             "LANÇAMENTOS: COMPRAS E PARCELAMENTOS",
             "LANCAMENTOS: COMPRAS E PARCELAMENTOS",
+            "LANÇAMENTOS: PRODUTOS E SERVIÇOS",
+            "LANCAMENTOS: PRODUTOS E SERVICOS",
         ):
             if lixo in linha.upper():
                 linha = re.sub(re.escape(lixo), "", linha, flags=re.IGNORECASE).strip()
+        if linha:
+            linhas_limpas.append(linha)
 
-        matches = list(padrao_item.finditer(linha))
-        for m in matches:
-            data_raw, desc_raw, val_raw = m.groups()
-            data_curta = _normalizar_data_curta(data_raw)
-            if not data_curta:
+    # Pré-combinar lançamentos quebrados em 2 linhas (comum em faturas Itaú/Inter/C6/XP)
+    linhas_combinadas: list[str] = []
+    i = 0
+    while i < len(linhas_limpas):
+        atual = linhas_limpas[i]
+        if i + 1 < len(linhas_limpas):
+            prox = linhas_limpas[i + 1]
+            # Caso 1: linha só com DATA e próxima linha com DESCRIÇÃO + VALOR
+            if re_so_data.match(atual) and not re_so_data.match(prox) and re_tem_valor.search(prox):
+                linhas_combinadas.append(f"{atual} {prox}")
+                i += 2
+                continue
+            # Caso 2: linha com DATA + DESCRIÇÃO (sem valor) e próxima linha só com VALOR
+            if re_data_e_desc_sem_val.match(atual) and not re_tem_valor.search(atual) and re_so_valor.match(prox):
+                linhas_combinadas.append(f"{atual} {prox}")
+                i += 2
+                continue
+        linhas_combinadas.append(atual)
+        i += 1
+
+    for linha in linhas_combinadas:
+        if len(linha) < 8:
+            continue
+
+        # 1. Verifica primeiro se há múltiplos lançamentos na mesma linha (2 datas com valores independentes)
+        matches_multi = list(re_multi_item.finditer(linha))
+        if len(matches_multi) >= 2:
+            # Só usa multi-match se realmente extrair >= 2 itens válidos (evita quebrar compra internacional)
+            candidatos_multi = []
+            for m in matches_multi:
+                it = _limpar_e_montar_item_fatura(*m.groups())
+                if it:
+                    candidatos_multi.append(it)
+            if len(candidatos_multi) >= 2:
+                resultados.extend(candidatos_multi)
                 continue
 
-            desc_limpa = re.sub(r"\s+", " ", desc_raw).strip(" -|•:")
-            # Remove moeda USD intermediária caso venha "US$ 12,00" antes do BRL
-            desc_limpa = re.sub(r"\bUS\$\s*[\d\.,]+", "", desc_limpa, flags=re.IGNORECASE).strip()
-            # Remove marcador "R$" sobrando no final da descrição
-            desc_limpa = re.sub(r"\s*R\$\s*$", "", desc_limpa, flags=re.IGNORECASE).strip()
-
-            if _linha_eh_ruido_fatura(desc_limpa.upper()):
+        # 2. Linha inteira limpa: DATA + DESCRIÇÃO (com eventual parcela 02/06 ou USD) + VALOR no final
+        m_full = re_linha_completa.match(linha)
+        if m_full:
+            it_full = _limpar_e_montar_item_fatura(*m_full.groups())
+            if it_full:
+                resultados.append(it_full)
                 continue
 
-            val_num = _parse_valor_fatura_brl(val_raw)
-            if val_num is None or abs(val_num) < 0.01 or abs(val_num) > 500000.0:
-                continue
-
-            desc_final, parcela_str = _extrair_parcela_e_limpar(desc_limpa)
-            eh_credito = (val_num < 0) or any(k in desc_final.upper() for k in TERMOS_CREDITO_ESTORNO)
-            tipo_lanc = "Receita" if eh_credito else "Despesa"
-
-            resultados.append({
-                "Data": data_curta,
-                "Descrição": desc_final,
-                "Parcela": parcela_str,
-                "Valor": round(abs(val_num), 2),
-                "Tipo": tipo_lanc,
-            })
+        # 3. Fallback na linha quando há texto solto/categoria da outra coluna após o valor
+        for m in matches_multi:
+            it = _limpar_e_montar_item_fatura(*m.groups())
+            if it:
+                resultados.append(it)
 
     return resultados
 
@@ -434,12 +625,16 @@ def extrair_fatura_pdf_universal(
         arquivo_pdf.seek(0)
 
     texto_paginas: list[str] = []
+    texto_colunas_paginas: list[str] = []
     texto_tabelas: list[str] = []
     with _abrir_pdf_com_senha(io.BytesIO(raw_bytes), senha=senha) as pdf:
         for pagina in pdf.pages:
             t_pag = pagina.extract_text() or ""
             if t_pag:
                 texto_paginas.append(t_pag)
+            t_col = _extrair_texto_pagina_com_colunas(pagina)
+            if t_col:
+                texto_colunas_paginas.append(t_col)
             try:
                 for tab in (pagina.extract_tables() or []):
                     for row in (tab or []):
@@ -451,8 +646,10 @@ def extrair_fatura_pdf_universal(
                 pass
 
     texto_completo = "\n".join(texto_paginas)
-    banco = detectar_banco_fatura_texto(texto_completo, nome_arquivo=nome_arquivo)
-    vencimento = extrair_vencimento_fatura_texto(texto_completo)
+    texto_colunas = "\n".join(texto_colunas_paginas)
+    banco = detectar_banco_fatura_texto(texto_completo or texto_colunas, nome_arquivo=nome_arquivo)
+    vencimento = extrair_vencimento_fatura_texto(texto_completo) or extrair_vencimento_fatura_texto(texto_colunas)
+    total_fatura_detectado = extrair_total_fatura_texto(texto_completo) or extrair_total_fatura_texto(texto_colunas)
 
     # 1. Se for Santander, prioriza o parser Santander já homologado (com ajuste de encargos/IOF)
     if banco == "Cartão Santander":
@@ -462,38 +659,38 @@ def extrair_fatura_pdf_universal(
             return {
                 "banco_detectado": banco,
                 "vencimento": venc_sant,
+                "total_fatura_detectado": total_fatura_detectado,
                 "lancamentos": itens_sant,
                 "metodo": "santander_dedicado",
             }
 
-    # 2. Parser universal de texto (Nubank, Itaú, Bradesco, BB, Caixa, Inter, C6, BTG, XP, etc.)
-    itens = extrair_lancamentos_texto_fatura_universal(texto_completo)
-    if itens:
+    # 2. Compara as 3 extrações determinísticas (colunas geométricas, texto corrido e tabelas)
+    # e escolhe automaticamente a mais completa (crucial para PDFs de 2 colunas como Itaú/Bradesco/BB)
+    candidatos = [
+        ("universal_colunas", extrair_lancamentos_texto_fatura_universal(texto_colunas)),
+        ("universal_texto", extrair_lancamentos_texto_fatura_universal(texto_completo)),
+        ("universal_tabelas", extrair_lancamentos_texto_fatura_universal("\n".join(texto_tabelas)) if texto_tabelas else []),
+    ]
+    melhor_metodo, melhores_itens = max(candidatos, key=lambda par: len(par[1]))
+
+    if melhores_itens:
         return {
             "banco_detectado": banco,
             "vencimento": vencimento,
-            "lancamentos": itens,
-            "metodo": "universal_texto",
+            "total_fatura_detectado": total_fatura_detectado,
+            "lancamentos": melhores_itens,
+            "metodo": melhor_metodo,
         }
 
-    # 3. Parser universal sobre linhas de tabelas extraídas pelo pdfplumber
-    if texto_tabelas:
-        itens_tab = extrair_lancamentos_texto_fatura_universal("\n".join(texto_tabelas))
-        if itens_tab:
-            return {
-                "banco_detectado": banco,
-                "vencimento": vencimento,
-                "lancamentos": itens_tab,
-                "metodo": "universal_tabelas",
-            }
-
-    # 4. Fallback opcional por IA (Gemini 2.5 Flash) se configurado
-    if api_key_gemini and texto_completo.strip():
-        itens_ia = _extrair_fatura_fallback_gemini(texto_completo, api_key=api_key_gemini)
+    # 3. Fallback opcional por IA (Gemini 2.5 Flash) se configurado e parsers determinísticos retornarem vazio
+    base_ia = texto_colunas or texto_completo
+    if api_key_gemini and base_ia.strip():
+        itens_ia = _extrair_fatura_fallback_gemini(base_ia, api_key=api_key_gemini)
         if itens_ia:
             return {
                 "banco_detectado": banco,
                 "vencimento": vencimento,
+                "total_fatura_detectado": total_fatura_detectado,
                 "lancamentos": itens_ia,
                 "metodo": "gemini_ia",
             }
@@ -501,6 +698,7 @@ def extrair_fatura_pdf_universal(
     return {
         "banco_detectado": banco,
         "vencimento": vencimento,
+        "total_fatura_detectado": total_fatura_detectado,
         "lancamentos": [],
         "metodo": "vazio",
     }

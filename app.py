@@ -785,8 +785,11 @@ if not st.session_state.usuario_logado:
                         else:
                             st.error(msg_red)
                         
+            with st.expander("📜 Consultar Termos de Uso e Aviso de Privacidade (LGPD)", expanded=False):
+                st.markdown(TERMO_ACEITE_LGPD_TEXTO)
+
             st.html("""
-            <div class="notranslate" translate="no" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 16px; margin-bottom: 12px;">
+            <div class="notranslate" translate="no" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; margin-bottom: 8px;">
                 <div style="background: rgba(7, 30, 36, 0.75); border: 1px solid rgba(212, 175, 55, 0.28); border-radius: 10px; padding: 9px 5px; text-align: center;">
                     <div style="font-size: 1.05rem;">🔒</div>
                     <div style="font-size: 0.72rem; color: #ECC86A; font-weight: 700; margin-top: 3px;">Criptografia</div>
@@ -803,20 +806,13 @@ if not st.session_state.usuario_logado:
                     <div style="font-size: 0.65rem; color: #A3C9D0;">Dados Oficiais SGS</div>
                 </div>
             </div>
-
-            <div class="notranslate" translate="no" style="text-align: center; margin-top: 14px; font-size: 0.74rem; color: #9CA3AF;">
-                <span style="color: #C2A35C; font-weight: 700; letter-spacing: 0.5px;">EconomyContY</span> • Inteligência Contábil & Gestão Financeira<br>
-                <span style="font-size: 0.70rem; color: #6B7280;">© Todos os direitos reservados • Emanuela Freires</span>
-            </div>
             """)
-            with st.expander("📜 Consultar Termos de Uso e Aviso de Privacidade (LGPD)", expanded=False):
-                st.markdown(TERMO_ACEITE_LGPD_TEXTO)
             
         with tab_cadastro:
             st.info("🎁 **Teste Grátis por 7 Dias:** Crie sua conta agora sem informar cartão de crédito e use o método completo das 3 Caixinhas!")
-            novo_nome = st.text_input("Seu Nome Completo", key="cad_nome", placeholder="Ex: Maria Clara Souza")
-            novo_user = st.text_input("Escolha um Nome de Usuário", key="cad_user", placeholder="Ex: maria.clara")
-            novo_email = st.text_input("Seu E-mail", key="cad_email", placeholder="Ex: maria@email.com")
+            novo_nome = st.text_input("Seu Nome Completo", key="cad_nome", placeholder="Ex: João da Silva")
+            novo_user = st.text_input("Escolha um Nome de Usuário", key="cad_user", placeholder="Ex: joao.silva")
+            novo_email = st.text_input("Seu E-mail", key="cad_email", placeholder="Ex: joao@email.com")
             nova_senha = st.text_input("Crie uma Senha (mín. 6 dígitos; recomendamos 8+ com letras e números)", type="password", key="cad_pass", placeholder="••••••••")
             
             with st.expander(f"📜 Ler Termos de Uso e Aviso de Privacidade — LGPD (Versão {TERMO_LGPD_VERSAO})", expanded=False):
@@ -1204,7 +1200,6 @@ with st.sidebar:
             "bg_ativo": "rgba(56, 189, 248, 0.28)",
             "itens": [
                 ("📖  Guia: Como Usar o App", "📖 Guia de Como Usar"),
-                ("✨  Fale com a Manu", "✨ Fale com a Manu"),
                 ("💬  Central de Dúvidas", "💬 Central de Dúvidas"),
             ],
         },
@@ -1364,19 +1359,14 @@ with st.sidebar:
         st.session_state["painel_util_sb"] = None if st.session_state["painel_util_sb"] == "contact" else "contact"
         st.rerun()
     if st.session_state["painel_util_sb"] == "contact":
-        from manu_assistant import gerar_link_whatsapp_duvidas
-        _cfg_sb_wpp = obter_config_planos()
-        _url_wpp_sb = gerar_link_whatsapp_duvidas(
-            _cfg_sb_wpp.get("whatsapp_comercial", ""),
-            nome_usuario=st.session_state.get("nome_usuario", ""),
-            assunto="Suporte / Dúvida no EconomyContY",
-        )
-        if _url_wpp_sb:
-            st.link_button("📲 WhatsApp Corporativo", _url_wpp_sb, use_container_width=True, type="primary")
-        if st.button("✨ Fale com a Manu", key="btn_sb_ir_manu_ia", use_container_width=True):
-            st.session_state["nav_menu_comercial"] = "✨ Fale com a Manu"
-            st.session_state["_acao_sidebar_com"] = ("recolher", int(datetime.now().timestamp() * 1_000_000))
-            st.rerun()
+        from urllib.parse import quote as _url_quote_sb
+        _cfg_sb_wpp = obter_config_comercial()
+        _num_wpp_sb = "".join(ch for ch in str(_cfg_sb_wpp.get("whatsapp_comercial") or "5561996104437") if ch.isdigit())
+        if _num_wpp_sb and not _num_wpp_sb.startswith("55") and len(_num_wpp_sb) in (10, 11):
+            _num_wpp_sb = "55" + _num_wpp_sb
+        _msg_wpp_sb = f"Olá! Sou {st.session_state.get('nome_usuario', '')} e tenho uma dúvida sobre o EconomyContY.".strip()
+        _url_wpp_sb = f"https://wa.me/{_num_wpp_sb or '5561996104437'}?text={_url_quote_sb(_msg_wpp_sb)}"
+        st.link_button("📲 WhatsApp (61) 99610-4437", _url_wpp_sb, use_container_width=True, type="primary")
         if st.button("💬 Central de Dúvidas", key="btn_sb_ir_central_duv", use_container_width=True):
             st.session_state["nav_menu_comercial"] = "💬 Central de Dúvidas"
             st.session_state["_acao_sidebar_com"] = ("recolher", int(datetime.now().timestamp() * 1_000_000))
@@ -1518,7 +1508,7 @@ if _acesso_usr["liberado"] and _acesso_usr.get("em_trial"):
             st.session_state["nav_menu_comercial"] = "👑 Planos & Consultoria"
             st.rerun()
 
-if not _acesso_usr["liberado"] and ("Planos" not in menu and "Consultoria" not in menu and "Minha Conta" not in menu and "Fale com a Manu" not in menu and "Central de Dúvidas" not in menu):
+if not _acesso_usr["liberado"] and ("Planos" not in menu and "Consultoria" not in menu and "Minha Conta" not in menu and "Central de Dúvidas" not in menu):
     st.html(f"""
     <div style="background: linear-gradient(145deg, rgba(16, 62, 78, 0.94), rgba(8, 28, 38, 0.98)); border: 2px solid #FFD86B; border-radius: 18px; padding: 26px 24px; margin: 12px 0 18px 0; text-align: center; box-shadow: 0 16px 38px rgba(0,0,0,0.45);">
         <div style="font-size: 2.2rem; margin-bottom: 6px;">👑</div>
@@ -2091,50 +2081,104 @@ elif "Lembretes" in menu or "Anotações" in menu:
             st.success("✅ Suas anotações livres foram salvas!")
             st.rerun()
 
-elif "Fale com a Manu" in menu or "Central de Dúvidas" in menu:
-    from manu_assistant import (
-        render_fale_com_a_manu,
-        render_central_de_duvidas,
-        obter_chave_gemini_disponivel,
-        montar_contexto_financeiro_manu,
+elif "Central de Dúvidas" in menu or "Fale com a Manu" in menu:
+    from urllib.parse import quote as _url_quote_duv
+    render_cabecalho_pagina(
+        icone="💬",
+        titulo="Central de Dúvidas & Atendimento",
+        subtitulo="Fale diretamente com a nossa equipe pelo WhatsApp ou E-mail e conheça o nosso site oficial",
+        tag="ATENDIMENTO ECONOMYCONTY",
+        cor_destaque="#38BDF8",
     )
-    _cfg_duv_com = obter_config_planos()
-    _chave_gem_duv = st.session_state.get("gemini_api_key") or obter_chave_gemini_disponivel(st.secrets)
-    try:
-        _df_lanc_m = database.listar_lancamentos(user_id)
-        _df_lemb_m = database.listar_anotacoes_vencimentos(user_id)
-        _sld_ini_m = database.obter_saldo_inicial(user_id) if hasattr(database, "obter_saldo_inicial") else 0.0
-        _ctx_manu_com = montar_contexto_financeiro_manu(_df_lanc_m, _df_lemb_m, saldo_inicial=_sld_ini_m)
-    except Exception:
-        _ctx_manu_com = None
-    if "Fale com a Manu" in menu:
-        render_fale_com_a_manu(
-            st_mod=st,
-            nome_usuario=nome_usuario,
-            whatsapp_comercial=_cfg_duv_com.get("whatsapp_comercial", ""),
-            manu_face_b64=manu_face_b64,
-            chave_gemini=_chave_gem_duv,
-            contexto_app=_ctx_manu_com,
-            key_prefix=f"fale_manu_com_{user_id}",
-            render_cabecalho_fn=render_cabecalho_pagina,
-            render_footer_fn=render_footer_economyconty,
-            config_avatar=_cfg_duv_com,
-            usuario_eh_vip=("vip" in str(st.session_state.get("plano_usuario", "")).lower() or st.session_state.get("papel_usuario") == "admin"),
+
+    _cfg_duv_com = obter_config_comercial()
+    _wpp_raw_duv = str(_cfg_duv_com.get("whatsapp_comercial") or "5561996104437").strip()
+    if _wpp_raw_duv == "5562999999999":
+        _wpp_raw_duv = "5561996104437"
+    _wpp_dig_duv = "".join(ch for ch in _wpp_raw_duv if ch.isdigit()) or "5561996104437"
+    if not _wpp_dig_duv.startswith("55") and len(_wpp_dig_duv) in (10, 11):
+        _wpp_dig_duv = "55" + _wpp_dig_duv
+    _wpp_exib_duv = "(61) 99610-4437" if _wpp_dig_duv.endswith("61996104437") else _wpp_raw_duv
+    _saud_wpp = f"Olá! Sou {nome_usuario or 'cliente'} do EconomyContY e gostaria de tirar uma dúvida."
+    _url_wpp_duv = f"https://wa.me/{_wpp_dig_duv}?text={_url_quote_duv(_saud_wpp)}"
+
+    _email_duv = str(_cfg_duv_com.get("email_contato") or "fbconsulte@economyconty.com.br").strip()
+    _site_duv = str(_cfg_duv_com.get("site_oficial") or "https://fbconsulte.com.br").strip()
+    if _site_duv and not _site_duv.startswith(("http://", "https://")):
+        _site_duv = "https://" + _site_duv
+    _site_exib = _site_duv.replace("https://", "").replace("http://", "").rstrip("/")
+
+    c_duv1, c_duv2, c_duv3 = st.columns(3, gap="medium")
+
+    with c_duv1:
+        st.markdown(f"""
+        <div style="background: linear-gradient(145deg, rgba(16, 62, 54, 0.85), rgba(7, 30, 36, 0.94)); border: 1.5px solid rgba(37, 211, 102, 0.48); border-top: 4px solid #25D366; border-radius: 18px; padding: 22px 18px; min-height: 220px; display:flex; flex-direction:column; justify-content:space-between;">
+            <div>
+                <div style="font-size: 2rem;">📲</div>
+                <div style="font-size: 1.15rem; font-weight: 800; color: #FFFFFF; margin-top: 8px;">WhatsApp Comercial</div>
+                <div style="font-size: 0.95rem; font-weight: 700; color: #6EE7B7; margin-top: 4px;">{_html_escape_mod.escape(_wpp_exib_duv)}</div>
+                <p style="font-size: 0.82rem; color: #D1E7EA; margin-top: 10px; line-height: 1.5;">
+                    Atendimento rápido para tirar dúvidas sobre o aplicativo, importação de faturas, planos ou consultoria financeira.
+                </p>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+        st.link_button("📲 Chamar no WhatsApp", _url_wpp_duv, type="primary", use_container_width=True)
+
+    with c_duv2:
+        st.markdown(f"""
+        <div style="background: linear-gradient(145deg, rgba(14, 54, 70, 0.85), rgba(7, 28, 38, 0.94)); border: 1.5px solid rgba(56, 189, 248, 0.45); border-top: 4px solid #38BDF8; border-radius: 18px; padding: 22px 18px; min-height: 220px; display:flex; flex-direction:column; justify-content:space-between;">
+            <div>
+                <div style="font-size: 2rem;">📧</div>
+                <div style="font-size: 1.15rem; font-weight: 800; color: #FFFFFF; margin-top: 8px;">E-mail Oficial</div>
+                <div style="font-size: 0.88rem; font-weight: 700; color: #7DD3FC; margin-top: 4px; word-break: break-word;">{_html_escape_mod.escape(_email_duv)}</div>
+                <p style="font-size: 0.82rem; color: #D1E7EA; margin-top: 10px; line-height: 1.5;">
+                    Envie dúvidas detalhadas, sugestões de melhoria, comprovantes ou solicitações de privacidade (LGPD).
+                </p>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+        st.link_button("📧 Enviar E-mail", f"mailto:{_email_duv}?subject=D%C3%BAvida%20EconomyContY", use_container_width=True)
+
+    with c_duv3:
+        st.markdown(f"""
+        <div style="background: linear-gradient(145deg, rgba(58, 45, 14, 0.72), rgba(14, 34, 42, 0.94)); border: 1.5px solid rgba(255, 216, 107, 0.50); border-top: 4px solid #FFD86B; border-radius: 18px; padding: 22px 18px; min-height: 220px; display:flex; flex-direction:column; justify-content:space-between;">
+            <div>
+                <div style="font-size: 2rem;">🌐</div>
+                <div style="font-size: 1.15rem; font-weight: 800; color: #FFFFFF; margin-top: 8px;">Conheça Nosso Site</div>
+                <div style="font-size: 0.90rem; font-weight: 700; color: #FFD86B; margin-top: 4px; word-break: break-word;">{_html_escape_mod.escape(_site_exib)}</div>
+                <p style="font-size: 0.82rem; color: #E5E7EB; margin-top: 10px; line-height: 1.5;">
+                    Visite o nosso site oficial e conheça nossos serviços de consultoria contábil, gestão financeira e conteúdos exclusivos!
+                </p>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+        st.link_button("🌐 Visitar Nosso Site", _site_duv, use_container_width=True)
+
+    st.markdown("<div style='height: 14px;'></div>", unsafe_allow_html=True)
+    st.markdown("### ❓ Perguntas Frequentes")
+    with st.expander("🌡️ Como funciona a Regra das 3 Caixinhas (50/30/20)?", expanded=False):
+        st.markdown(
+            "- **50% Essencial (Necessidades):** moradia, alimentação básica, saúde, transporte e contas fixas.\n"
+            "- **30% Estilo de Vida (Desejos):** lazer, restaurantes, viagens, compras pessoais e assinaturas.\n"
+            "- **20% Futuro (Reserva & Investimentos):** reserva de emergência, CDB, Tesouro Direto e seus sonhos."
         )
-    else:
-        render_central_de_duvidas(
-            st_mod=st,
-            nome_usuario=nome_usuario,
-            whatsapp_comercial=_cfg_duv_com.get("whatsapp_comercial", ""),
-            manu_face_b64=manu_face_b64,
-            chave_gemini=_chave_gem_duv,
-            contexto_app=_ctx_manu_com,
-            key_prefix=f"central_duv_com_{user_id}",
-            render_cabecalho_fn=render_cabecalho_pagina,
-            render_footer_fn=render_footer_economyconty,
-            config_avatar=_cfg_duv_com,
-            usuario_eh_vip=("vip" in str(st.session_state.get("plano_usuario", "")).lower() or st.session_state.get("papel_usuario") == "admin"),
+    with st.expander("💳 Como importar minha fatura de cartão de crédito em PDF?", expanded=False):
+        st.markdown(
+            "Acesse **💳 Controle Cartão de Crédito**, arraste o arquivo PDF da fatura de qualquer banco (Itaú, Nubank, Santander, Bradesco, BB, Caixa, Inter, C6, etc.), "
+            "revise os lançamentos na prévia, exclua algum item se precisar e clique em **💳 Salvar Fatura**."
         )
+    with st.expander("👑 Como atualizar meu plano ou fazer upgrade?", expanded=False):
+        st.markdown(
+            "Acesse **👑 Planos & Consultoria** no menu. No topo da tela você verá **Seu plano atual** e o seletor **Fazer o upgrade para**, "
+            "com liberação automática via Pix ou Cartão."
+        )
+    with st.expander("🛡️ Meus dados financeiros são privados e seguros?", expanded=False):
+        st.markdown(
+            "Sim! Cada usuário acessa exclusivamente os próprios registros, as senhas são protegidas com criptografia **Argon2id** e você pode exportar ou excluir sua conta a qualquer momento em **⚙️ Configurações** (LGPD)."
+        )
+
+    render_footer_economyconty(st)
 
 elif "Guia" in menu:
     render_cabecalho_pagina(
@@ -2461,19 +2505,74 @@ elif "Planos" in menu or "Consultoria" in menu:
         cor_destaque="#FFD86B",
     )
 
-    # Banner do status atual da assinatura do usuário
+    # Banner + Painel Inteligente de Atualização / Upgrade de Plano
+    _plano_nome_atual = str(_st_ass_usr.get("plano") or st.session_state.plano_usuario or "Gratuito").strip()
+    _plano_low = _plano_nome_atual.lower()
+    if "vip" in _plano_low or "premium" in _plano_low:
+        _nivel_pl_atual = 3
+    elif "anual" in _plano_low:
+        _nivel_pl_atual = 2
+    elif "mensal" in _plano_low:
+        _nivel_pl_atual = 1
+    else:
+        _nivel_pl_atual = 0
+
     _exp_txt = ""
     if _st_ass_usr.get("plano_expira_em"):
         _dr = _st_ass_usr.get("dias_restantes")
         if _dr is not None and _dr >= 0:
-            _exp_txt = f" • Válido até <b>{_st_ass_usr['plano_expira_em']}</b> ({_dr} dias restantes)"
+            _exp_txt = f"Válido até <b>{_st_ass_usr['plano_expira_em']}</b> ({_dr} dia(s) restantes)"
         elif _dr is not None:
-            _exp_txt = f" • <span style='color:#FCA5A5;'>Expirado em {_st_ass_usr['plano_expira_em']} — renove abaixo!</span>"
-    st.markdown(f"""
-    <div style="background: rgba(14, 54, 70, 0.55); border: 1px solid rgba(212, 175, 55, 0.35); border-radius: 12px; padding: 10px 16px; margin-bottom: 14px; font-size: 0.88rem; color: #E2EEF0;">
-        🎫 <b>Seu plano atual:</b> <span style="color:#FFDE7A; font-weight:800;">{_st_ass_usr.get('plano', st.session_state.plano_usuario)}</span>{_exp_txt}
-    </div>
-    """, unsafe_allow_html=True)
+            _exp_txt = f"<span style='color:#FCA5A5;'>Expirado em {_st_ass_usr['plano_expira_em']} — renove ou faça upgrade ao lado!</span>"
+    else:
+        _exp_txt = "Acesso ativo na plataforma"
+
+    _catalogo_upg = [
+        ("mensal", 1, f"📅 Plano App Mensal ({cfg_p['preco_mensal']}/mês)", url_mensal),
+        ("anual", 2, f"🚀 Plano App Anual ({cfg_p['preco_anual_por']}/ano — Economize +65%)", url_anual),
+        ("vip", 3, f"👑 Plano VIP + Consultoria & IRPF ({cfg_p['preco_vip_por']}/ano)", url_vip),
+    ]
+    _opcoes_upg = [c for c in _catalogo_upg if c[1] > _nivel_pl_atual]
+    if not _opcoes_upg:
+        # Já está no nível máximo (VIP/Premium): permite renovar/estender VIP
+        _opcoes_upg = [_catalogo_upg[2]]
+
+    _col_upg_esq, _col_upg_dir = st.columns([1.15, 1.35], gap="medium", vertical_alignment="center")
+    with _col_upg_esq:
+        st.markdown(f"""
+        <div style="background: linear-gradient(135deg, rgba(14, 54, 70, 0.88), rgba(8, 30, 38, 0.95)); border: 1.5px solid rgba(212, 175, 55, 0.55); border-left: 5px solid #FFD86B; border-radius: 16px; padding: 14px 18px; min-height: 112px; display:flex; flex-direction:column; justify-content:center;">
+            <div style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.9px; color: #9FC0C9; font-weight: 800;">
+                🎫 SEU PLANO ATUAL É:
+            </div>
+            <div style="font-size: 1.28rem; font-weight: 900; color: #FFDE7A; margin-top: 4px;">
+                {_html_escape_mod.escape(_plano_nome_atual)}
+            </div>
+            <div style="font-size: 0.80rem; color: #E2EEF0; margin-top: 4px;">
+                {_exp_txt}
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with _col_upg_dir:
+        _rotulo_upg_box = "🚀 Fazer o upgrade para:" if _nivel_pl_atual < 3 else "🔄 Renovar / Estender seu Plano:"
+        _cods_upg = [c[0] for c in _opcoes_upg]
+        _labels_upg = {c[0]: c[2] for c in _opcoes_upg}
+        _urls_upg = {c[0]: c[3] for c in _opcoes_upg}
+        _sel_upg_cod = st.selectbox(
+            _rotulo_upg_box,
+            options=_cods_upg,
+            format_func=lambda k: _labels_upg[k],
+            key="sel_upgrade_plano_com",
+        )
+        _txt_btn_upg = "⬆️ Fazer Upgrade Agora" if _nivel_pl_atual < 3 else "🔄 Renovar Plano VIP (+12 meses)"
+        if _asaas_ativo:
+            if st.button(_txt_btn_upg, type="primary", use_container_width=True, key="btn_executar_upgrade_com"):
+                st.session_state["plano_checkout_sel"] = _sel_upg_cod
+                st.rerun()
+        else:
+            st.link_button(_txt_btn_upg, _urls_upg[_sel_upg_cod], type="primary", use_container_width=True)
+
+    st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
 
     # Se houver cobrança Asaas pendente do usuário, mostra logo no topo para pagamento/liberação rápida
     if _asaas_ativo:
@@ -2803,10 +2902,23 @@ elif "Minha Conta" in menu:
                 in_l_vip = st.text_input("Link Checkout VIP (Kiwify/Hotmart):", value=cfg_atual_adm["link_checkout_vip"], placeholder="https://pay.kiwify.com.br/...")
 
             in_wpp_com = st.text_input(
-                "📲 Seu WhatsApp Comercial com DDD (usado no botão de dúvidas e nos planos sem link externo):",
-                value=cfg_atual_adm["whatsapp_comercial"],
-                placeholder="Ex: 5562999999999"
+                "📲 Seu WhatsApp Comercial com DDD (usado na Central de Dúvidas e nos planos sem link externo):",
+                value=cfg_atual_adm.get("whatsapp_comercial", "5561996104437"),
+                placeholder="Ex: 5561996104437"
             )
+            c_ct1, c_ct2 = st.columns(2)
+            with c_ct1:
+                in_email_com = st.text_input(
+                    "📧 E-mail da Central de Dúvidas:",
+                    value=cfg_atual_adm.get("email_contato", "fbconsulte@economyconty.com.br"),
+                    placeholder="Ex: fbconsulte@economyconty.com.br"
+                )
+            with c_ct2:
+                in_site_com = st.text_input(
+                    "🌐 Site Oficial (convite na Central de Dúvidas):",
+                    value=cfg_atual_adm.get("site_oficial", "https://fbconsulte.com.br"),
+                    placeholder="Ex: https://fbconsulte.com.br"
+                )
             if st.form_submit_button("💾 SALVAR CONFIGURAÇÕES COMERCIAIS & LINKS DE VENDA", use_container_width=True):
                 _db_cfg_adm.salvar_config_comercial({
                     "preco_mensal": in_p_mensal,
@@ -2817,6 +2929,8 @@ elif "Minha Conta" in menu:
                     "preco_vip_por": in_p_vip_por,
                     "parcela_vip": in_parc_vip,
                     "whatsapp_comercial": in_wpp_com,
+                    "email_contato": in_email_com,
+                    "site_oficial": in_site_com,
                     "link_checkout_mensal": in_l_mensal,
                     "link_checkout_anual": in_l_anual,
                     "link_checkout_vip": in_l_vip,
@@ -3133,10 +3247,10 @@ elif "Minha Conta" in menu:
         with st.form("form_criar_participante_piloto", clear_on_submit=True):
             cn1, cn2 = st.columns(2)
             with cn1:
-                pil_nome = st.text_input("Nome Completo do Participante *", placeholder="Ex: Maria Clara Souza")
-                pil_user = st.text_input("Usuário de Login (sem espaços) *", placeholder="Ex: maria.souza")
+                pil_nome = st.text_input("Nome Completo do Participante *", placeholder="Ex: João da Silva")
+                pil_user = st.text_input("Usuário de Login (sem espaços) *", placeholder="Ex: joao.silva")
             with cn2:
-                pil_email = st.text_input("E-mail do Participante (Opcional)", placeholder="Ex: maria@email.com")
+                pil_email = st.text_input("E-mail do Participante (Opcional)", placeholder="Ex: joao@email.com")
                 pil_senha = st.text_input("Senha Inicial *", value="", type="password", placeholder="Defina uma senha inicial (mín. 6 caracteres)")
             if st.form_submit_button("➕ CRIAR ACESSO DE TESTE PILOTO", use_container_width=True):
                 if not pil_nome.strip() or not pil_user.strip() or not pil_senha.strip():
