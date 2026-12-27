@@ -1,7 +1,10 @@
 import hashlib
+import hmac
 import os
 import secrets
 from datetime import datetime, timedelta
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from db_engine import (
     connect as db_connect,
     DBIntegrityError,
@@ -11,35 +14,136 @@ from db_engine import (
 
 DB_NAME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "financas_comercial.db")
 _AUTH_DB_READY_KEY = None
+_ARGON2_HASHER = PasswordHasher()
+
+TERMO_LGPD_VERSAO = "3.0 (2026-12-25)"
 
 TERMO_ACEITE_LGPD_TEXTO = """
-#### 📜 TERMO DE ACEITE, PRIVACIDADE DE DADOS (LGPD) E REGRAS DE USO — PROGRAMA DE TESTES (BETA)
+#### 📜 TERMOS DE USO E AVISO DE PRIVACIDADE (LGPD & CDC) — ECONOMYCONTY
+**Versão:** 3.0 • **Vigência:** 25/12/2026  
 **Aplicativo:** EconomyContY • Inteligência Financeira & Patrimonial
 
-Ao criar sua conta ou acessar o ambiente de testes do **EconomyContY**, você declara ter lido e concordado com as diretrizes abaixo:
+**Controlador e Canal de Privacidade / Encarregado (DPO — Art. 9º e Art. 41 da LGPD):**  
+* **Razão Social:** E K F BASTOS FB CONSULTE ECONOMYCONTY FINANCE & CONSULTING (Nome Fantasia: **EconomyContY**)  
+* **CNPJ:** 69.914.088/0001-53  
+* **Sede:** Q 15, Nº 7, Sala 01, Jardim Luxemburgo, CEP 72.873-444 — Valparaíso de Goiás/GO  
+* **E-mail Oficial de Privacidade / Encarregado (DPO):** fbconsulte@economyconty.com.br  
+* **WhatsApp Comercial / Suporte:** (61) 99610-4437  
 
-**1. Finalidade do Ambiente de Testes (Versão Beta)**
-* **1.1.** O aplicativo encontra-se em fase de **avaliação e homologação (Beta Test)**, tendo como objetivo validar funcionalidades de organização financeira pessoal, Regra 50/30/20, leitura inteligente de cupons/extratos, gestão de patrimônio e planejamento de metas (*Sonhos & Caixinhas*).
-* **1.2. Isenção de Consultoria Regulatória:** Os indicadores, projeções de CDI/Selic e análises geradas pela assistente virtual **Manu** possuem caráter exclusivamente **educativo, informativo e organizacional**, não configurando recomendação oficial de compra/venda de ativos (CVM) ou declaração oficial de Imposto de Renda junto à Receita Federal.
+*O cadastro e o uso da plataforma dependem do seu **aceite livre, informado e expresso**, mediante marcação voluntária das caixas inicialmente desmarcadas na tela de criação de conta (com registro de data, hora e versão).*
 
-**2. Segurança e Privacidade dos Seus Dados (Conformidade LGPD — Lei nº 13.709/2018)**
-* **2.1. Criptografia de Credenciais:** Sua senha de acesso é protegida por criptografia unidirecional **SHA-256 combinada com Salt aleatório de 128 bits**. Nem mesmo os administradores do sistema têm acesso à sua senha em texto aberto.
-* **2.2. Isolamento de Conta (Multi-Tenant):** Todos os lançamentos, metas, patrimônio, caixinhas e faturas cadastrados são vinculados exclusivamente ao seu identificador único (`user_id`), sendo invisíveis para outros usuários do sistema.
-* **2.3. Ausência de Vínculo Bancário Direto:** O EconomyContY **NÃO solicita e NÃO armazena** senhas bancárias, tokens, número completo de cartão de crédito, CVV ou CPF, e não realiza movimentações financeiras reais.
-* **2.4. Processamento Volátil de Documentos e Imagens:** Fotos de cupons fiscais, recibos, PDFs e planilhas CSV/Excel enviados para importação são processados **apenas em memória temporária (RAM)** para extração dos textos e valores, **não ficando armazenados como arquivos de imagem/documento** no servidor.
-* **2.5. Autonomia e Exclusão (Art. 18 da LGPD):** Você possui controle total sobre seus registros, podendo editar, exportar ou excluir definitivamente seus lançamentos, faturas, metas e dados patrimoniais a qualquer momento dentro do próprio aplicativo.
+---
 
-**3. Recomendações e Regras para o Testador**
-* **3.1.** Durante o período de testes em nuvem, recomendamos que o usuário **mantenha cópia/backup próprio** de suas planilhas originais, pois atualizações técnicas da versão Beta podem ocorrer.
-* **3.2.** Nunca insira senhas bancárias ou códigos de segurança nos campos de descrição.
-* **3.3.** O usuário compromete-se a reportar eventuais falhas (*bugs*) ou sugestões de melhoria à equipe responsável pelo projeto e a não compartilhar indevidamente credenciais de acesso.
+**1. Avaliação, Elegibilidade (18+) e Vigência**  
+O EconomyContY disponibiliza acesso gratuito em avaliação (teste piloto até **31/12/2026** e período de avaliação gratuita de 7 dias a partir do lançamento comercial em **01/01/2027**), **exclusivamente para pessoas físicas maiores de 18 (dezoito) anos** (ou legalmente emancipadas). Não coletamos intencionalmente dados de menores de 18 anos. O aplicativo pode apresentar falhas ou indisponibilidades temporárias; **mantenha cópia própria dos seus arquivos e comprovantes originais**.
+
+**2. Natureza do Serviço e Limitação de Responsabilidade**  
+Os indicadores, projeções de CDI/Selic, classificações automáticas e respostas da **Manu** (assistente virtual) têm caráter exclusivamente **educativo e organizacional**, **podem conter erros** e **não constituem recomendação de investimento (CVM), consultoria financeira/contábil/tributária individualizada nem declaração oficial de Imposto de Renda (RFB)**. Decisões financeiras, fiscais ou patrimoniais tomadas com base nos dados inseridos são de responsabilidade do usuário, que deve conferir valores e prazos em fontes oficiais.
+
+**3. Dados Pessoais Tratados**  
+Tratamos apenas os dados fornecidos ou gerados pelo uso da plataforma:
+* **Cadastro e autenticação:** nome completo, nome de usuário, e-mail, senha protegida em hash irreversível, declaração de maioridade (18+) e data/hora/versão do aceite dos termos;
+* **Dados financeiros inseridos por você:** lançamentos, categorias, faturas de cartão, metas (*Planejando o Futuro*), patrimônio, lembretes, anotações, regras de classificação e saldos;
+* **Arquivos enviados para importação:** extratos (CSV/Excel), faturas (PDF) e fotos de cupons fiscais;
+* **Pagamentos (apenas ao contratar plano pago):** nome, e-mail e CPF/CNPJ para emissão de cobrança/recibo via Asaas;
+* **Registros de acesso e sessão:** data, hora, conta/identificador, tipo de evento de autenticação e token criptografado de sessão.
+
+**4. Finalidades e Bases Legais (Art. 7º da Lei nº 13.709/2018)**  
+* **Prestar, operar, personalizar e testar o aplicativo** — execução deste termo/contrato (Art. 7º, V);
+* **Segurança da conta, prevenção a fraudes e correção de falhas** — legítimo interesse do Controlador (Art. 7º, IX);
+* **Guarda de registros de acesso e comprovantes fiscais** — cumprimento de obrigação legal/regulatória (Art. 7º, II);
+* **Comunicações opcionais ou autorizações específicas** — consentimento do titular (Art. 7º, I), revogável a qualquer momento.
+
+**5. Arquivos (Cupons Fiscais e Extratos)**  
+Cupons e extratos são utilizados exclusivamente para extrair textos e valores de lançamentos:
+* **Extratos CSV/Excel e faturas PDF:** processados na infraestrutura de execução do aplicativo (**Streamlit Community Cloud — Estados Unidos**); o arquivo original **não é gravado em disco**, sendo descartado da memória imediatamente após a leitura (permanecem salvos no banco de dados apenas os lançamentos confirmados por você).
+* **Fotos de cupons (Scanner IA) e chat inteligente:** transmitidos via conexão criptografada (HTTPS) ao serviço de IA/OCR **Google Gemini API (Google LLC — Estados Unidos)** apenas para leitura/resposta; a imagem **não é armazenada pelo EconomyContY**, sendo descartada imediatamente após a extração (sujeita às políticas da API do fornecedor).
+* **Atenção:** cupons e extratos podem conter dados pessoais sensíveis ou de terceiros (como **CPF na nota** ou dados bancários); **envie apenas o necessário** e, se preferir, oculte dados sensíveis antes de fotografar.
+
+**6. Compartilhamento e Transferência Internacional (Art. 33 da LGPD)**  
+**Não vendemos nem comercializamos dados pessoais.** Compartilhamos apenas o estritamente necessário com operadores técnicos essenciais ao funcionamento do app e com **autoridades públicas ou judiciais quando exigido por lei**:
+* **Hospedagem da interface:** Streamlit Community Cloud (**Estados Unidos**);
+* **Banco de dados em nuvem:** Neon PostgreSQL (**Estados Unidos**);
+* **OCR e Inteligência Artificial:** Google LLC — Gemini API (**Estados Unidos**);
+* **Síntese de voz (quando áudio da Manu está ligado):** Microsoft Edge TTS (**Estados Unidos**);
+* **Pagamentos (planos pagos):** Asaas Gestão Financeira S.A. (**Brasil**);
+* **Envio de e-mails (recuperação de senha/notificações):** provedor SMTP configurado;
+* **Serviços opcionais acionados pelo usuário:** abertura de conversa no **WhatsApp (Meta)** quando você clica nos botões de suporte, carregamento visual de tipografia (**Google Fonts**) e provedor de vídeo/avatar (**Simli AI / D-ID — Estados Unidos**) caso a videoconferência com lip-sync esteja habilitada.
+
+**7. Cookies Estritamente Necessários**  
+Utilizamos **exclusivamente cookie técnico de autenticação** (`ec_com_session`) quando você opta por manter a sessão conectada no login (validade de até 30 dias, com atributos `SameSite=Lax` e `Secure` em HTTPS). **Não utilizamos cookies de publicidade nem rastreadores comerciais de terceiros.** Você pode encerrar e apagar o cookie imediatamente clicando em **🚪 Sair da Conta** ou desmarcando a opção em dispositivos compartilhados.
+
+**8. Segurança da Informação e Incidentes (Art. 48 da LGPD)**  
+As senhas são armazenadas com **hash criptográfico Argon2id com salt único por usuário** (com migração automática das contas anteriores no próximo login), o tráfego ocorre sob **HTTPS/TLS** e cada conta acessa exclusivamente os próprios registros (`user_id`). **Adotamos medidas técnicas e administrativas de proteção, mas nenhum sistema é 100% isento de riscos.** **Não solicitamos senhas bancárias, tokens de banco, CVV ou número completo de cartão de crédito.** Em caso de incidente de segurança que possa acarretar risco ou dano relevante aos titulares, comunicaremos a **ANPD** e os titulares afetados em prazo razoável (Art. 48 da LGPD).
+
+**9. Planos Pagos, Cancelamento e Direito de Arrependimento (CDC)**  
+* **Transparência de preços:** os valores, prazos e benefícios de cada plano (Mensal, Anual ou VIP) são exibidos claramente antes da contratação na aba **👑 Planos**, com pagamento processado via **Asaas**.
+* **Direito de arrependimento (Art. 49 do CDC):** você pode desistir da contratação paga em até **7 (sete) dias corridos** contados da compra, solicitando reembolso integral pelo e-mail **fbconsulte@economyconty.com.br** ou WhatsApp **(61) 99610-4437**.
+* **Cancelamento de assinaturas recorrentes:** pode ser solicitado a qualquer momento antes da renovação do próximo ciclo, sem multa, mantendo-se o acesso até o fim do período já pago.
+
+**10. Prazo de Guarda, Portabilidade e Exclusão da Conta Inteira**  
+* **Dados da conta e registros financeiros:** mantidos enquanto a conta estiver ativa ou durante o período de avaliação, sendo eliminados do banco ativo imediatamente quando você solicitar a exclusão e removidos de eventuais backups/resíduos em **até 30 (trinta) dias** após o encerramento ou a exclusão da conta.
+* **Portabilidade e Exclusão pelo próprio app:** em **⚙️ Configurações ➔ Segurança & Privacidade (LGPD)** você pode **baixar cópia completa dos seus dados (JSON)** e **excluir definitivamente sua conta inteira** a qualquer momento, ou solicitar pelo e-mail **fbconsulte@economyconty.com.br**.
+* **Registros de acesso:** mantidos pelo prazo legal de **6 (seis) meses** (Art. 15 da Lei nº 12.965/2014 — Marco Civil da Internet), com eliminação automática após 180 dias.
+* **Registros fiscais de pagamento (se houver plano pago):** mantidos de forma restrita/anonimizada pelo prazo legal tributário (até 5 anos — CTN).
+
+**11. Seus Direitos como Titular (Art. 18 e Art. 20 da LGPD)**  
+Você pode exercer gratuitamente pelo e-mail **fbconsulte@economyconty.com.br** ou WhatsApp **(61) 99610-4437** (prazo de resposta de até 15 dias):
+* **Confirmação** da existência de tratamento e **acesso** aos seus dados;
+* **Correção** de dados incompletos, inexatos ou desatualizados;
+* **Anonimização, bloqueio ou eliminação** de dados desnecessários, excessivos ou tratados em desconformidade;
+* **Portabilidade** dos dados (exportação JSON/CSV/Excel no próprio app);
+* **Eliminação** dos dados tratados com consentimento (incluindo exclusão definitiva da conta inteira);
+* **Informação** sobre as entidades públicas e privadas com as quais houve compartilhamento e sobre a possibilidade/consequências de não fornecer consentimento;
+* **Oposição** ao tratamento (quando aplicável), **revogação do consentimento** a qualquer momento e **revisão de decisões automatizadas** (Art. 20 da LGPD);
+* Direito de **reclamar/peticionar diretamente à Autoridade Nacional de Proteção de Dados (ANPD)**.
+
+**12. Regras de Uso, Propriedade Intelectual, Alterações e Foro**  
+* **Conduta:** você se compromete a **não compartilhar seu acesso ou senha**, **não inserir senhas bancárias nem dados pessoais de terceiros sem autorização**, não tentar burlar o isolamento de contas e, se possível, relatar falhas encontradas. **Sugestões e melhorias** enviadas voluntariamente poderão ser utilizadas para aprimorar o aplicativo, sem obrigação de remuneração.
+* **Propriedade Intelectual:** a marca **EconomyContY**, a identidade visual, a personagem **Manu**, o código-fonte e os materiais da plataforma são protegidos pelas Leis nº 9.609/1998 e nº 9.610/1998, sendo concedida apenas licença pessoal, limitada e não exclusiva de uso.
+* **Alterações deste Termo:** este documento poderá ser atualizado para refletir melhorias ou exigências legais; alterações relevantes serão comunicadas no aplicativo ou por e-mail com indicação de nova versão e vigência. Caso discorde, você poderá encerrar e excluir sua conta sem ônus.
+* **Foro:** fica eleito o foro da Comarca de **Valparaíso de Goiás/GO**, resguardado o foro do domicílio do usuário consumidor quando aplicável (CDC — Lei nº 8.078/1990).
 """
 
+
 def _gerar_hash(senha, salt=None):
-    if salt is None:
-        salt = os.urandom(16).hex()
-    hash_obj = hashlib.sha256((senha + salt).encode('utf-8'))
-    return hash_obj.hexdigest(), salt
+    """
+    Gera hash seguro de senha usando Argon2id (padrão-ouro OWASP).
+    Quando `salt` explícito é informado (exclusivamente para verificação de contas legadas SHA-256),
+    calcula o digest legado para permitir migração transparente no login.
+    """
+    if salt is not None and str(salt).strip() != "":
+        hash_obj = hashlib.sha256((str(senha) + str(salt)).encode("utf-8"))
+        return hash_obj.hexdigest(), str(salt)
+    return _ARGON2_HASHER.hash(str(senha)), ""
+
+
+def _eh_hash_argon2(senha_hash: str) -> bool:
+    return str(senha_hash or "").startswith("$argon2")
+
+
+def _verificar_senha(senha: str, senha_hash_salva: str, salt: str = "") -> tuple[bool, bool]:
+    """
+    Valida a senha contra Argon2id ou legado SHA-256+salt.
+    Retorna `(valida, precisa_rehash_argon2)`.
+    """
+    h_salva = str(senha_hash_salva or "")
+    s_txt = str(senha or "")
+    if not h_salva:
+        return False, False
+
+    if _eh_hash_argon2(h_salva):
+        try:
+            _ARGON2_HASHER.verify(h_salva, s_txt)
+            return True, _ARGON2_HASHER.check_needs_rehash(h_salva)
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            return False, False
+
+    # Compatibilidade com contas legadas SHA-256 + salt -> força migração automática para Argon2id
+    calc_legado = hashlib.sha256((s_txt + str(salt or "")).encode("utf-8")).hexdigest()
+    if hmac.compare_digest(calc_legado, h_salva):
+        return True, True
+    return False, False
 
 def init_auth_db(force: bool = False):
     global _AUTH_DB_READY_KEY
@@ -76,6 +180,10 @@ def init_auth_db(force: bool = False):
         c.execute("ALTER TABLE usuarios ADD COLUMN asaas_customer_id TEXT DEFAULT ''")
     if "asaas_subscription_id" not in cols_usr:
         c.execute("ALTER TABLE usuarios ADD COLUMN asaas_subscription_id TEXT DEFAULT ''")
+    if "maior_18_em" not in cols_usr:
+        c.execute("ALTER TABLE usuarios ADD COLUMN maior_18_em TEXT DEFAULT ''")
+    if "termo_versao" not in cols_usr:
+        c.execute("ALTER TABLE usuarios ADD COLUMN termo_versao TEXT DEFAULT ''")
 
     c.execute('''
         CREATE TABLE IF NOT EXISTS assinaturas_termo (
@@ -141,8 +249,19 @@ def init_auth_db(force: bool = False):
             revogado INTEGER NOT NULL DEFAULT 0
         )
     ''')
+
+    c.execute('''
+        CREATE TABLE IF NOT EXISTS registros_acesso (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER DEFAULT 0,
+            identificador TEXT DEFAULT '',
+            evento TEXT NOT NULL,
+            detalhe TEXT DEFAULT '',
+            registrado_em TEXT NOT NULL
+        )
+    ''')
     
-    # Criar usuário demo e conta administradora padrão caso não existam (essencial no 1º acesso no PostgreSQL/Neon)
+    # Conta administradora inicial: só é criada no 1º boot se ADMIN_INITIAL_PASSWORD estiver configurada (zero senha hardcoded!)
     agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     c.execute("SELECT id FROM usuarios WHERE usuario = ?", ("demo",))
     if c.fetchone() is None:
@@ -154,53 +273,120 @@ def init_auth_db(force: bool = False):
 
     c.execute("SELECT id FROM usuarios WHERE usuario = ?", ("emanuela",))
     if c.fetchone() is None:
-        senha_hash_e, salt_e = _gerar_hash("conty2026")
-        c.execute('''
-            INSERT INTO usuarios (usuario, email, nome, senha_hash, salt, plano, criado_em, aceite_termos_em, exige_termo_piloto, termo_piloto_assinado)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
-        ''', ("emanuela", "emanuela.freimed@gmail.com", "Emanuela Kássia Freires", senha_hash_e, salt_e, "Premium", agora, agora))
+        senha_adm_env = str(os.environ.get("ADMIN_INITIAL_PASSWORD", "")).strip()
+        if not senha_adm_env:
+            try:
+                import streamlit as _st_adm
+                if "ADMIN_INITIAL_PASSWORD" in _st_adm.secrets:
+                    senha_adm_env = str(_st_adm.secrets["ADMIN_INITIAL_PASSWORD"]).strip()
+            except Exception:
+                senha_adm_env = ""
+        if len(senha_adm_env) >= 6:
+            senha_hash_e, salt_e = _gerar_hash(senha_adm_env)
+            c.execute('''
+                INSERT INTO usuarios (usuario, email, nome, senha_hash, salt, plano, criado_em, aceite_termos_em, exige_termo_piloto, termo_piloto_assinado)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
+            ''', ("emanuela", "fbconsulte@economyconty.com.br", "Emanuela Kássia Freires", senha_hash_e, salt_e, "Premium", agora, agora))
 
     # Garante que as contas administrativas/demo nunca fiquem bloqueadas pelo termo piloto
     c.execute("UPDATE usuarios SET exige_termo_piloto = 0 WHERE usuario IN ('demo', 'emanuela')")
 
-    # Garante a criação dos participantes iniciais do Teste Piloto (dos termos anexados)
-    participantes_iniciais = [
-        ("karla.santana", "Karla Christian Gomes da Silva Santana", "piloto2026", None),
-        ("edimere.rocha", "Edimere de Sousa Rocha", "piloto2026", None),
-        ("elivania.oliveira", "Elivânia dos Santos Oliveira", "piloto2026", None),
-        ("naldy.lopes", "Naldy Lopes", "piloto2026", None),
-        ("alcione.costa", "Alcione Gomes Di Silva Costa", "piloto2026", None),
-        ("daniela.freires", "Daniela Gomes da Silva Freires do Nascimento", "piloto2026", None),
-        ("maria.clara", "Maria Clara Gomes Di Silva Sousa", "piloto2026", None),
-        ("nisael.bastos", "Nisael Soares Bastos", "piloto2026", None),
-        ("denise.lima", "Denise Magalhães Lima de Oliveira", "Denise2026", "dedemlima2010@hotmail.com"),
-        ("ruth.freires", "Ruth da Silva Freires", "piloto2026", "ruthfreires89@gmail.com"),
-    ]
-    agora_pil = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    for u_login, u_nome, u_senha, u_email in participantes_iniciais:
-        c.execute("SELECT id, email FROM usuarios WHERE usuario = ?", (u_login,))
-        row_pil = c.fetchone()
-        if row_pil is None:
-            s_hash, s_salt = _gerar_hash(u_senha)
-            c.execute('''
-                INSERT INTO usuarios (usuario, email, nome, senha_hash, salt, plano, criado_em, aceite_termos_em, exige_termo_piloto, termo_piloto_assinado)
-                VALUES (?, ?, ?, ?, ?, 'Teste Piloto', ?, '', 1, 0)
-            ''', (u_login, u_email, u_nome, s_hash, s_salt, agora_pil))
-        elif u_email and not row_pil[1]:
-            c.execute("UPDATE usuarios SET email = ? WHERE id = ?", (u_email, row_pil[0]))
+    # Expurgo automático de registros de acesso acima de 6 meses (180 dias — minimização LGPD / Art. 15 MCI)
+    try:
+        limite_180 = (datetime.now() - timedelta(days=180)).strftime("%Y-%m-%d %H:%M:%S")
+        c.execute("DELETE FROM registros_acesso WHERE registrado_em < ?", (limite_180,))
+    except Exception:
+        pass
 
     conn.commit()
     conn.close()
     _AUTH_DB_READY_KEY = target_key
 
-def cadastrar_usuario(usuario, nome, email, senha, aceitou_termos=True):
+def registrar_evento_acesso(evento: str, user_id: int = 0, identificador: str = "", detalhe: str = ""):
+    """
+    Grava registro mínimo de acesso e segurança (Art. 15 do Marco Civil da Internet — guarda de 6 meses).
+    Nunca registra senhas, tokens ou dados bancários.
+    """
+    try:
+        init_auth_db()
+        conn = db_connect(DB_NAME)
+        c = conn.cursor()
+        agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        c.execute(
+            "INSERT INTO registros_acesso (user_id, identificador, evento, detalhe, registrado_em) VALUES (?, ?, ?, ?, ?)",
+            (int(user_id or 0), str(identificador or "").strip().lower()[:120], str(evento or "").strip()[:60], str(detalhe or "").strip()[:200], agora),
+        )
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
+def limpar_registros_acesso_expirados(dias_retencao: int = 180) -> int:
+    """Remove registros de acesso com mais de 6 meses (180 dias), cumprindo minimização da LGPD."""
+    init_auth_db()
+    limite = (datetime.now() - timedelta(days=int(dias_retencao))).strftime("%Y-%m-%d %H:%M:%S")
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    c.execute("DELETE FROM registros_acesso WHERE registrado_em < ?", (limite,))
+    removidos = c.rowcount if c.rowcount is not None and c.rowcount >= 0 else 0
+    conn.commit()
+    conn.close()
+    return removidos
+
+
+def verificar_bloqueio_tentativas(
+    identificador: str,
+    eventos_falha: tuple[str, ...] = ("login_falha",),
+    janela_minutos: int = 15,
+    max_falhas: int = 5,
+) -> tuple[bool, int]:
+    """
+    Proteção anti-força-bruta (rate limiting): verifica se houve `max_falhas` ou mais
+    tentativas falhas nos últimos `janela_minutos` desde o último sucesso.
+    Retorna `(bloqueado, qtd_falhas_recentes)`.
+    """
+    ident = str(identificador or "").strip().lower()
+    if not ident:
+        return False, 0
+    try:
+        init_auth_db()
+        limite_dt = (datetime.now() - timedelta(minutes=int(janela_minutos))).strftime("%Y-%m-%d %H:%M:%S")
+        conn = db_connect(DB_NAME)
+        c = conn.cursor()
+        c.execute(
+            """
+            SELECT evento, registrado_em
+            FROM registros_acesso
+            WHERE identificador = ? AND registrado_em >= ?
+            ORDER BY id DESC
+            LIMIT 25
+            """,
+            (ident, limite_dt),
+        )
+        rows = c.fetchall()
+        conn.close()
+        falhas = 0
+        for ev, _ in rows:
+            if ev == "login_sucesso":
+                break
+            if ev in eventos_falha:
+                falhas += 1
+        return falhas >= int(max_falhas), falhas
+    except Exception:
+        return False, 0
+
+
+def cadastrar_usuario(usuario, nome, email, senha, aceitou_termos=False, maior_18=False):
     init_auth_db()
     usuario = usuario.strip().lower()
     email = email.strip().lower() if email else None
     nome = nome.strip()
     
+    if not maior_18:
+        return False, "O uso do EconomyContY é exclusivo para maiores de 18 anos (ou legalmente emancipados). Marque a declaração de maioridade para continuar.", None
     if not aceitou_termos:
-        return False, "É obrigatório ler e aceitar o Termo de Uso e Privacidade de Dados (LGPD) para criar sua conta.", None
+        return False, "É obrigatório ler e marcar expressamente o aceite dos Termos de Uso e Aviso de Privacidade (LGPD) para criar sua conta.", None
     if len(usuario) < 3:
         return False, "O nome de usuário deve ter pelo menos 3 caracteres.", None
     if len(senha) < 6:
@@ -213,16 +399,17 @@ def cadastrar_usuario(usuario, nome, email, senha, aceitou_termos=True):
     agora = agora_dt.strftime("%Y-%m-%d %H:%M:%S")
     expira_trial = (agora_dt + timedelta(days=7)).strftime("%Y-%m-%d")
     
+    user_id = None
     try:
         c.execute('''
             INSERT INTO usuarios (
                 usuario, email, nome, senha_hash, salt, plano, criado_em,
-                aceite_termos_em, exige_termo_piloto, termo_piloto_assinado, plano_expira_em
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?)
-        ''', (usuario, email, nome, senha_hash, salt, "Trial 7 Dias", agora, agora, expira_trial))
+                aceite_termos_em, maior_18_em, termo_versao,
+                exige_termo_piloto, termo_piloto_assinado, plano_expira_em
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?)
+        ''', (usuario, email, nome, senha_hash, salt, "Trial 7 Dias", agora, agora, agora, TERMO_LGPD_VERSAO, expira_trial))
         user_id = c.lastrowid
         conn.commit()
-        return True, f"🎉 Conta criada com sucesso! Você ganhou 7 dias grátis (até {expira_trial}). Faça login para começar!", user_id
     except DBIntegrityError as e:
         conn.rollback()
         erro_str = str(e).lower()
@@ -232,9 +419,15 @@ def cadastrar_usuario(usuario, nome, email, senha, aceitou_termos=True):
     finally:
         conn.close()
 
+    registrar_evento_acesso("cadastro", user_id=user_id, identificador=usuario, detalhe=f"termo={TERMO_LGPD_VERSAO}")
+    return True, f"🎉 Conta criada com sucesso! Você ganhou 7 dias grátis (até {expira_trial}). Faça login para começar!", user_id
+
 def verificar_credenciais(identificador, senha):
     init_auth_db()
     identificador = identificador.strip().lower()
+    bloqueado_ident, _ = verificar_bloqueio_tentativas(identificador, eventos_falha=("login_falha",), janela_minutos=15, max_falhas=5)
+    if bloqueado_ident:
+        return False, None, None, None
     conn = db_connect(DB_NAME)
     c = conn.cursor()
     c.execute('''
@@ -243,22 +436,42 @@ def verificar_credenciais(identificador, senha):
         WHERE usuario = ? OR email = ?
     ''', (identificador, identificador))
     row = c.fetchone()
-    conn.close()
     
     if not row:
+        conn.close()
+        registrar_evento_acesso("login_falha", user_id=0, identificador=identificador, detalhe="usuario_nao_encontrado")
         return False, None, None, None
         
     user_id, usuario, nome, senha_hash_salva, salt, plano = row
-    senha_hash_calc, _ = _gerar_hash(senha, salt)
-    
-    if senha_hash_calc == senha_hash_salva:
-        return True, user_id, nome, plano
+    if usuario != identificador:
+        bloqueado_usr, _ = verificar_bloqueio_tentativas(usuario, eventos_falha=("login_falha",), janela_minutos=15, max_falhas=5)
+        if bloqueado_usr:
+            conn.close()
+            return False, None, None, None
+    valida, precisa_rehash = _verificar_senha(senha, senha_hash_salva, salt)
+    senha_usada = senha
+
     # Tolerância a espaço acidental no início/fim ao copiar e colar senha no celular
-    senha_limpa = senha.strip()
-    if senha_limpa != senha:
-        senha_hash_limpa, _ = _gerar_hash(senha_limpa, salt)
-        if senha_hash_limpa == senha_hash_salva:
-            return True, user_id, nome, plano
+    if not valida:
+        senha_limpa = str(senha or "").strip()
+        if senha_limpa != senha:
+            valida, precisa_rehash = _verificar_senha(senha_limpa, senha_hash_salva, salt)
+            senha_usada = senha_limpa
+
+    if valida:
+        if precisa_rehash:
+            try:
+                novo_hash, novo_salt = _gerar_hash(senha_usada)
+                c.execute("UPDATE usuarios SET senha_hash = ?, salt = ? WHERE id = ?", (novo_hash, novo_salt, user_id))
+                conn.commit()
+            except Exception:
+                pass
+        conn.close()
+        registrar_evento_acesso("login_sucesso", user_id=user_id, identificador=usuario, detalhe="rehash_argon2" if precisa_rehash else "ok")
+        return True, user_id, nome, plano
+
+    conn.close()
+    registrar_evento_acesso("login_falha", user_id=user_id, identificador=usuario, detalhe="senha_incorreta")
     return False, None, None, None
 
 def alterar_senha(user_id, senha_atual, nova_senha):
@@ -273,9 +486,9 @@ def alterar_senha(user_id, senha_atual, nova_senha):
         return False, "Usuário não encontrado."
         
     senha_hash_salva, salt = row
-    senha_hash_calc, _ = _gerar_hash(senha_atual, salt)
+    valida, _ = _verificar_senha(senha_atual, senha_hash_salva, salt)
     
-    if senha_hash_calc != senha_hash_salva:
+    if not valida:
         conn.close()
         return False, "Senha atual incorreta."
         
@@ -288,7 +501,149 @@ def alterar_senha(user_id, senha_atual, nova_senha):
     c.execute("UPDATE sessoes_ativas SET revogado = 1 WHERE user_id = ?", (user_id,))
     conn.commit()
     conn.close()
-    return True, "Senha alterada com sucesso!"
+    registrar_evento_acesso("alteracao_senha", user_id=user_id, identificador=str(user_id), detalhe="argon2id")
+    return True, "Senha alterada com sucesso (protegida com Argon2id)!"
+
+
+def excluir_conta_completa(user_id: int, senha_confirmacao: str) -> tuple[bool, str]:
+    """
+    Exclui definitivamente a conta inteira do titular e todos os seus dados pessoais e financeiros
+    (Art. 18, VI da LGPD), exigindo confirmação de senha.
+    Registros de pagamentos confirmados (obrigação fiscal/tributária) são anonimizados (user_id = 0).
+    """
+    init_auth_db()
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+    c.execute("SELECT usuario, senha_hash, salt FROM usuarios WHERE id = ?", (int(user_id),))
+    row = c.fetchone()
+    if not row:
+        conn.close()
+        return False, "Conta não encontrada."
+
+    usuario_login, senha_hash_salva, salt = row
+    if str(usuario_login or "").strip().lower() == "demo":
+        conn.close()
+        return False, "A conta pública de demonstração (@demo) não pode ser excluída. Utilize sua própria conta pessoal para exercer a exclusão LGPD."
+
+    valida, _ = _verificar_senha(senha_confirmacao, senha_hash_salva, salt)
+    if not valida:
+        conn.close()
+        return False, "Senha incorreta. A exclusão definitiva da conta não foi realizada."
+
+    tabelas_excluir_total = [
+        "lancamentos",
+        "metas_categorias",
+        "patrimonio",
+        "historico_patrimonio",
+        "saldo_inicial",
+        "sonhos_metas",
+        "anotacoes_vencimentos",
+        "bloco_notas_livre",
+        "preferencias_usuario",
+        "regras_classificacao",
+        "assinaturas_termo",
+        "codigos_recuperacao",
+        "sessoes_ativas",
+    ]
+    try:
+        for tab in tabelas_excluir_total:
+            try:
+                c.execute(f"DELETE FROM {tab} WHERE user_id = ?", (int(user_id),))
+            except Exception:
+                # Tabela pode ainda não ter sido criada em bancos mínimos de teste
+                pass
+
+        # Pagamentos Asaas: remove pendentes e anonimiza registros fiscais pagos (obrigação legal 5 anos)
+        try:
+            c.execute(
+                "DELETE FROM pagamentos_asaas WHERE user_id = ? AND COALESCE(UPPER(status), '') NOT IN ('RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH')",
+                (int(user_id),),
+            )
+            c.execute(
+                "UPDATE pagamentos_asaas SET user_id = 0, usuario = 'titular_excluido_lgpd' WHERE user_id = ?",
+                (int(user_id),),
+            )
+        except Exception:
+            pass
+
+        c.execute("DELETE FROM usuarios WHERE id = ?", (int(user_id),))
+        conn.commit()
+        sucesso_exc = True
+    except Exception as e:
+        sucesso_exc = False
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False, f"Não foi possível concluir a exclusão da conta: {e}"
+    finally:
+        conn.close()
+
+    if sucesso_exc:
+        # Registra evento legal de exclusão (mantido em registros_acesso por 6 meses — Marco Civil da Internet)
+        registrar_evento_acesso("exclusao_conta", user_id=int(user_id), identificador=usuario_login, detalhe="art_18_lgpd")
+        limpar_registros_acesso_expirados(180)
+        return True, f"✅ Conta @{usuario_login} e todos os dados financeiros associados foram excluídos definitivamente (Art. 18 da LGPD)."
+    return False, "Não foi possível concluir a exclusão da conta."
+
+
+def exportar_dados_titular_lgpd(user_id: int) -> dict:
+    """
+    Reúne todos os dados pessoais e financeiros do titular (Art. 18, II e V da LGPD — Acesso e Portabilidade),
+    omitindo credenciais criptográficas internas (senha_hash, salt e tokens de sessão).
+    """
+    init_auth_db()
+    conn = db_connect(DB_NAME)
+    c = conn.cursor()
+
+    def _query_dicts(sql_txt: str, params: tuple):
+        try:
+            c.execute(sql_txt, params)
+            cols = [d[0] for d in (c.description or [])]
+            return [dict(zip(cols, row)) for row in c.fetchall()]
+        except Exception:
+            return []
+
+    dados_conta = _query_dicts(
+        """
+        SELECT id, usuario, email, nome, plano, plano_expira_em, criado_em,
+               aceite_termos_em, maior_18_em, termo_versao
+        FROM usuarios WHERE id = ?
+        """,
+        (int(user_id),),
+    )
+
+    pacote = {
+        "exportado_em": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "controlador": {
+            "razao_social": "E K F BASTOS FB CONSULTE ECONOMYCONTY FINANCE & CONSULTING",
+            "cnpj": "69.914.088/0001-53",
+            "email_privacidade": "fbconsulte@economyconty.com.br",
+            "whatsapp_comercial": "(61) 99610-4437",
+        },
+        "termo_versao_vigente": TERMO_LGPD_VERSAO,
+        "conta": dados_conta[0] if dados_conta else {},
+        "lancamentos": _query_dicts("SELECT * FROM lancamentos WHERE user_id = ? ORDER BY id DESC", (int(user_id),)),
+        "patrimonio": _query_dicts("SELECT * FROM patrimonio WHERE user_id = ?", (int(user_id),)),
+        "historico_patrimonio": _query_dicts("SELECT * FROM historico_patrimonio WHERE user_id = ?", (int(user_id),)),
+        "saldo_inicial": _query_dicts("SELECT * FROM saldo_inicial WHERE user_id = ?", (int(user_id),)),
+        "metas_categorias": _query_dicts("SELECT * FROM metas_categorias WHERE user_id = ?", (int(user_id),)),
+        "sonhos_metas": _query_dicts("SELECT * FROM sonhos_metas WHERE user_id = ?", (int(user_id),)),
+        "anotacoes_vencimentos": _query_dicts("SELECT * FROM anotacoes_vencimentos WHERE user_id = ?", (int(user_id),)),
+        "bloco_notas_livre": _query_dicts("SELECT * FROM bloco_notas_livre WHERE user_id = ?", (int(user_id),)),
+        "preferencias_usuario": _query_dicts("SELECT * FROM preferencias_usuario WHERE user_id = ?", (int(user_id),)),
+        "regras_classificacao": _query_dicts("SELECT * FROM regras_classificacao WHERE user_id = ?", (int(user_id),)),
+        "pagamentos_asaas": _query_dicts(
+            "SELECT plano_codigo, plano_nome, valor, billing_type, status, criado_em, pago_em FROM pagamentos_asaas WHERE user_id = ?",
+            (int(user_id),),
+        ),
+        "registros_acesso": _query_dicts(
+            "SELECT evento, detalhe, registrado_em FROM registros_acesso WHERE user_id = ? ORDER BY id DESC",
+            (int(user_id),),
+        ),
+    }
+    conn.close()
+    return pacote
 
 
 def listar_usuarios_cadastrados():
@@ -610,6 +965,9 @@ def redefinir_senha_com_codigo(identificador: str, codigo: str, nova_senha: str)
     """Valida o código de 6 dígitos enviado por e-mail e atualiza a senha do usuário."""
     init_auth_db()
     ident = str(identificador or "").strip().lower()
+    bloqueado_rec, _ = verificar_bloqueio_tentativas(ident, eventos_falha=("recuperacao_falha",), janela_minutos=15, max_falhas=5)
+    if bloqueado_rec:
+        return False, "⏳ Muitas tentativas incorretas de recuperação. Aguarde 15 minutos e solicite um novo código."
     cod_limpo = "".join(c for c in str(codigo or "") if c.isdigit())
     if len(cod_limpo) != 6:
         return False, "Informe o código numérico de 6 dígitos recebido no e-mail."
@@ -622,6 +980,7 @@ def redefinir_senha_com_codigo(identificador: str, codigo: str, nova_senha: str)
     row_u = c.fetchone()
     if not row_u:
         conn.close()
+        registrar_evento_acesso("recuperacao_falha", user_id=0, identificador=ident, detalhe="usuario_nao_encontrado")
         return False, "Usuário ou e-mail não encontrado."
 
     uid, usuario = row_u
@@ -633,6 +992,7 @@ def redefinir_senha_com_codigo(identificador: str, codigo: str, nova_senha: str)
     row_c = c.fetchone()
     if not row_c:
         conn.close()
+        registrar_evento_acesso("recuperacao_falha", user_id=uid, identificador=ident, detalhe="codigo_invalido")
         return False, "❌ Código inválido ou já utilizado. Solicite um novo código."
 
     cod_id, expira_em_str = row_c
@@ -649,8 +1009,10 @@ def redefinir_senha_com_codigo(identificador: str, codigo: str, nova_senha: str)
     novo_hash, novo_salt = _gerar_hash(nova_senha)
     c.execute("UPDATE usuarios SET senha_hash = ?, salt = ? WHERE id = ?", (novo_hash, novo_salt, uid))
     c.execute("UPDATE codigos_recuperacao SET usado = 1 WHERE id = ?", (cod_id,))
+    c.execute("UPDATE sessoes_ativas SET revogado = 1 WHERE user_id = ?", (uid,))
     conn.commit()
     conn.close()
+    registrar_evento_acesso("alteracao_senha", user_id=uid, identificador=usuario, detalhe="recuperacao_email_argon2id")
     return True, f"✅ Senha da conta @{usuario} redefinida com sucesso! Você já pode entrar com sua nova senha."
 
 
@@ -658,6 +1020,9 @@ def redefinir_senha_por_cpf_termo(identificador: str, cpf_informado: str, nova_s
     """Permite redefinir a senha validando Usuário + CPF já registrado na assinatura do Termo Piloto."""
     init_auth_db()
     ident = str(identificador or "").strip().lower()
+    bloqueado_cpf, _ = verificar_bloqueio_tentativas(ident, eventos_falha=("recuperacao_falha",), janela_minutos=15, max_falhas=5)
+    if bloqueado_cpf:
+        return False, "⏳ Muitas tentativas incorretas. Aguarde 15 minutos antes de tentar novamente."
     cpf_dig = "".join(c for c in str(cpf_informado or "") if c.isdigit())
     if len(cpf_dig) != 11:
         return False, "Informe um CPF válido com 11 dígitos."
@@ -670,6 +1035,7 @@ def redefinir_senha_por_cpf_termo(identificador: str, cpf_informado: str, nova_s
     row_u = c.fetchone()
     if not row_u:
         conn.close()
+        registrar_evento_acesso("recuperacao_falha", user_id=0, identificador=ident, detalhe="cpf_usuario_inexistente")
         return False, "Usuário ou e-mail não encontrado."
 
     uid, usuario = row_u
@@ -682,16 +1048,19 @@ def redefinir_senha_por_cpf_termo(identificador: str, cpf_informado: str, nova_s
     cpf_salvo_dig = "".join(ch for ch in str(row_t[0]) if ch.isdigit())
     if cpf_dig != cpf_salvo_dig:
         conn.close()
+        registrar_evento_acesso("recuperacao_falha", user_id=uid, identificador=ident, detalhe="cpf_incorreto")
         return False, "❌ O CPF informado não confere com o CPF registrado nesta conta."
 
     novo_hash, novo_salt = _gerar_hash(nova_senha)
     c.execute("UPDATE usuarios SET senha_hash = ?, salt = ? WHERE id = ?", (novo_hash, novo_salt, uid))
+    c.execute("UPDATE sessoes_ativas SET revogado = 1 WHERE user_id = ?", (uid,))
     conn.commit()
     conn.close()
+    registrar_evento_acesso("alteracao_senha", user_id=uid, identificador=usuario, detalhe="recuperacao_cpf_argon2id")
     return True, f"✅ Identidade confirmada! Nova senha salva para @{usuario}. Já pode fazer login acima!"
 
 
-def admin_resetar_senha_usuario(user_id_alvo: int, nova_senha: str = "piloto2026"):
+def admin_resetar_senha_usuario(user_id_alvo: int, nova_senha: str = ""):
     init_auth_db()
     if len(str(nova_senha or "")) < 6:
         return False, "A senha deve ter no mínimo 6 caracteres."
@@ -702,7 +1071,8 @@ def admin_resetar_senha_usuario(user_id_alvo: int, nova_senha: str = "piloto2026
     c.execute("UPDATE sessoes_ativas SET revogado = 1 WHERE user_id = ?", (int(user_id_alvo),))
     conn.commit()
     conn.close()
-    return True, f"✅ Senha redefinida para '{nova_senha}' com sucesso!"
+    registrar_evento_acesso("alteracao_senha", user_id=int(user_id_alvo), identificador=str(user_id_alvo), detalhe="reset_admin_argon2id")
+    return True, "✅ Senha redefinida com sucesso!"
 
 
 # ==============================================================================
@@ -1321,9 +1691,9 @@ def gerar_html_email_boas_vindas(
                                             🛡️ Compromisso com a Segurança e Privacidade (LGPD)
                                         </div>
                                         <div style="font-family: 'Aptos', 'Calibri', Arial, sans-serif; font-size: 13px; line-height: 1.55; color: #193035;">
-                                            • <strong>Sem Vínculo Bancário Automático:</strong> O aplicativo jamais solicita senhas bancárias, CPF, número completo de cartão ou CVV.<br>
-                                            • <strong>Criptografia &amp; Isolamento:</strong> Sua conta (<code>{user_limpo}</code>) possui dados 100% isolados e senha protegida por hash <code>SHA-256 + Salt</code>.<br>
-                                            • <strong>Processamento Efêmero:</strong> Fotos de cupons e extratos são lidos em memória temporária (RAM) e não ficam armazenados como arquivos no servidor.
+                                            • <strong>Sem Senha Bancária:</strong> O aplicativo jamais solicita senhas bancárias, tokens, número completo de cartão ou CVV.<br>
+                                            • <strong>Criptografia &amp; Isolamento:</strong> Sua conta (<code>{user_limpo}</code>) possui dados 100% isolados e senha protegida com <code>Argon2id</code>.<br>
+                                            • <strong>Transparência e Controle (LGPD):</strong> Você pode exportar seus lançamentos ou excluir definitivamente sua conta a qualquer momento em Configurações. Contato LGPD: <code>fbconsulte@economyconty.com.br</code>.
                                         </div>
                                     </td>
                                 </tr>
@@ -1379,8 +1749,8 @@ def gerar_texto_whatsapp_boas_vindas(
         f"✨ *O que testar primeiro:*\n"
         f"1️⃣ *⚡ Lançamento Rápido em 1 Clique* na barra lateral com categorias por ícones;\n"
         f"2️⃣ *📸 Scanner de Cupom com IA* (fotografe um recibo para a assistente Manu ler);\n"
-        f"3️⃣ *🎯 Sonhos & Caixinhas* (crie uma meta como TV Nova, Carro ou Casa vinculada ao Patrimônio e veja o alerta de quantos % faltam a cada aporte!).\n\n"
-        f"🛡️ *Segurança LGPD:* Seus dados são 100% isolados, sua senha é criptografada (SHA-256) e nenhuma senha bancária é solicitada.\n\n"
+        f"3️⃣ *🎯 Planejando o Futuro* (crie uma meta como TV Nova, Carro ou Casa vinculada ao Patrimônio e acompanhe seu progresso!).\n\n"
+        f"🛡️ *Segurança LGPD:* Seus dados são isolados por conta, sua senha é protegida com Argon2id, nenhuma senha bancária é solicitada e você pode excluir sua conta a qualquer momento. Dúvidas LGPD: fbconsulte@economyconty.com.br | WhatsApp (61) 99610-4437.\n\n"
         f"*Emanuela Freires* | Assistência Técnica Contábil e Financeira\n"
         f"_EconomyContY • Conhecimento Técnico. Clareza na Comunicação._"
     )

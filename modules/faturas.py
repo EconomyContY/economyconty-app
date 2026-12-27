@@ -7,7 +7,11 @@ import plotly.express as px
 from datetime import datetime, date, timedelta
 import database
 import pdf_extractor
-from pdf_extractor import extrair_dados_santander, extrair_vencimento_santander
+from pdf_extractor import (
+    extrair_fatura_pdf_universal,
+    extrair_dados_santander,
+    extrair_vencimento_santander,
+)
 from utils import render_footer_economyconty, obter_cor_banco
 
 def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
@@ -22,7 +26,7 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
     render_cabecalho_pagina(
         icone="💳",
         titulo="Controle Cartão de Crédito",
-        subtitulo="Leitura de faturas (Itaú, Santander, Nubank), cálculo do melhor dia de compra e projeção de parcelas",
+        subtitulo="Leitura universal de faturas em PDF (todos os bancos), Excel e CSV, melhor dia de compra e projeção de parcelas",
         tag="CARTÕES & PARCELAMENTOS",
         cor_destaque="#38BDF8",
     )
@@ -218,65 +222,87 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
     if st.session_state.get("msg_fatura_salva_com"):
         st.success(st.session_state.pop("msg_fatura_salva_com"))
 
-    st.write("Faça o upload das suas faturas! Aceitamos **Excel (Itaú, Nubank)** e **PDF (Santander)**.")
+    st.write("Faça o upload das suas faturas! Aceitamos **PDF de todos os bancos** (Nubank, Itaú, Santander, Bradesco, Banco do Brasil, Caixa, Inter, C6, BTG, XP e outros), além de **Excel (.xlsx/.xls)** e **CSV**.")
     col_up_fat, col_pwd_fat = st.columns([2.2, 1.0])
     with col_up_fat:
-        arquivos_fatura = st.file_uploader("Arraste os arquivos da fatura aqui", type=["xlsx", "xls", "pdf"], accept_multiple_files=True)
+        arquivos_fatura = st.file_uploader("Arraste os arquivos da fatura aqui", type=["pdf", "xlsx", "xls", "csv"], accept_multiple_files=True)
     with col_pwd_fat:
         senha_pdf_input = st.text_input(
             "🔒 Senha do PDF (Opcional)",
             type="password",
             placeholder="Ex: CPF (se o PDF tiver senha)",
-            help="Caso sua fatura em PDF seja protegida por senha (ex: dígitos do CPF no Santander), informe aqui para desbloqueio automático."
+            help="Caso sua fatura em PDF seja protegida por senha (ex: primeiros dígitos do CPF), informe aqui para desbloqueio automático."
         )
     
     if arquivos_fatura:
         for arquivo in arquivos_fatura:
             try:
-                # Verifica se é Santander (PDF)
+                # Leitor Universal de Faturas em PDF (TODOS os bancos brasileiros)
                 if arquivo.name.lower().endswith(".pdf"):
-                    st.write(f"### 🧾 Fatura Santander: {arquivo.name}")
-                    
-                    cache_key_sant = f"df_sant_{arquivo.name}_{arquivo.size}_{senha_pdf_input}"
-                    cache_key_venc_sant = f"venc_sant_{arquivo.name}_{arquivo.size}_{senha_pdf_input}"
-                    if cache_key_sant not in st.session_state:
+                    cache_key_pdf = f"df_pdf_univ_{arquivo.name}_{arquivo.size}_{senha_pdf_input}"
+                    cache_key_meta = f"meta_pdf_univ_{arquivo.name}_{arquivo.size}_{senha_pdf_input}"
+                    if cache_key_pdf not in st.session_state:
                         if hasattr(arquivo, 'seek'):
                             arquivo.seek(0)
-                        dados_santander = extrair_dados_santander(arquivo, senha=senha_pdf_input or None)
-                        venc_detectado = extrair_vencimento_santander(arquivo, senha=senha_pdf_input or None)
-                        if not dados_santander:
-                            st.warning(f"Não conseguimos ler despesas no arquivo {arquivo.name}. É uma fatura do Santander válida?")
+                        _chave_gem_f = st.session_state.get("gemini_api_key", "")
+                        if not _chave_gem_f:
+                            try:
+                                from manu_assistant import obter_chave_gemini_disponivel
+                                _chave_gem_f = obter_chave_gemini_disponivel(st.secrets)
+                            except Exception:
+                                _chave_gem_f = ""
+
+                        res_pdf = extrair_fatura_pdf_universal(
+                            arquivo,
+                            senha=senha_pdf_input or None,
+                            nome_arquivo=arquivo.name,
+                            api_key_gemini=_chave_gem_f,
+                        )
+                        dados_pdf = res_pdf.get("lancamentos", [])
+                        if not dados_pdf:
+                            st.warning(
+                                f"Não conseguimos identificar lançamentos no PDF **{arquivo.name}**. "
+                                "Se o PDF for protegido por senha, informe-a no campo ao lado; se for um PDF escaneado (foto), "
+                                "configure a chave Gemini ou importe via Excel/CSV."
+                            )
                             continue
-                            
-                        # Prepara a tabela do editor (aplicando regras aprendidas primeiro)
-                        qtd_rec_sant = 0
-                        for d in dados_santander:
-                            d['Categoria'] = "Desejo (30%)"
-                            if "microsoft" in d['Descrição'].lower() or "youse" in d['Descrição'].lower():
+
+                        qtd_rec_pdf = 0
+                        for d in dados_pdf:
+                            tp_d = d.get('Tipo', 'Despesa')
+                            d['Categoria'] = "Renda (Não se aplica)" if tp_d == "Receita" else "Desejo (30%)"
+                            if tp_d == "Despesa" and any(k in d['Descrição'].lower() for k in ("microsoft", "youse", "energia", "agua", "farmacia", "supermercado", "mercado")):
                                 d['Categoria'] = "Necessidade (50%)"
-                            d['Subcategoria'] = inferir_subcategoria_icone(d['Descrição'], d.get('Tipo', 'Despesa'), d['Categoria'])
-                            regra_fs = database.buscar_regra_aprendida(user_id, d['Descrição'], float(d.get('Valor', 0) or 0))
-                            if regra_fs:
-                                tp_d = d.get('Tipo', 'Despesa')
-                                if tp_d == 'Despesa' or regra_fs.get('tipo') == tp_d:
-                                    d['Subcategoria'] = regra_fs.get('subcategoria') or d['Subcategoria']
-                                    d['Categoria'] = regra_fs.get('categoria_503020') or d['Categoria']
-                                    qtd_rec_sant += 1
-                                
-                        st.session_state[cache_key_sant] = pd.DataFrame(dados_santander)
-                        st.session_state[cache_key_venc_sant] = venc_detectado
-                        st.session_state[f"qtd_rec_{cache_key_sant}"] = qtd_rec_sant
-                    
-                    df_editor = st.session_state[cache_key_sant]
-                    venc_salvo = st.session_state.get(cache_key_venc_sant)
-                    qtd_rec_sant_s = st.session_state.get(f"qtd_rec_{cache_key_sant}", 0)
+                            d['Subcategoria'] = inferir_subcategoria_icone(d['Descrição'], tp_d, d['Categoria'])
+                            regra_fp = database.buscar_regra_aprendida(user_id, d['Descrição'], float(d.get('Valor', 0) or 0))
+                            if regra_fp:
+                                if tp_d == 'Despesa' or regra_fp.get('tipo') == tp_d:
+                                    d['Subcategoria'] = regra_fp.get('subcategoria') or d['Subcategoria']
+                                    d['Categoria'] = regra_fp.get('categoria_503020') or d['Categoria']
+                                    qtd_rec_pdf += 1
+
+                        st.session_state[cache_key_pdf] = pd.DataFrame(dados_pdf)
+                        st.session_state[cache_key_meta] = {
+                            "banco": res_pdf.get("banco_detectado", "Cartão de Crédito (PDF)"),
+                            "vencimento": res_pdf.get("vencimento"),
+                            "metodo": res_pdf.get("metodo", "universal_texto"),
+                            "qtd_rec": qtd_rec_pdf,
+                        }
+
+                    df_editor = st.session_state[cache_key_pdf]
+                    meta_pdf = st.session_state.get(cache_key_meta, {})
+                    banco_det = meta_pdf.get("banco", "Cartão de Crédito (PDF)")
+                    venc_salvo = meta_pdf.get("vencimento")
+                    qtd_rec_pdf_s = meta_pdf.get("qtd_rec", 0)
+
+                    st.write(f"### 🧾 Fatura PDF ({banco_det}): {arquivo.name}")
                     if 'Subcategoria' not in df_editor.columns:
                         df_editor['Subcategoria'] = df_editor.apply(lambda r: inferir_subcategoria_icone(r['Descrição'], r.get('Tipo', 'Despesa'), r.get('Categoria', '')), axis=1)
                     soma_total = df_editor[df_editor['Tipo'] == 'Despesa']['Valor'].sum() - df_editor[df_editor['Tipo'] == 'Receita']['Valor'].sum() if 'Tipo' in df_editor.columns else df_editor['Valor'].sum()
                     st.markdown(f"**Total Identificado:** `R$ {soma_total:,.2f}` ({len(df_editor)} lançamentos)".replace(",", "X").replace(".", ",").replace("X", "."))
-                    if qtd_rec_sant_s > 0:
-                        st.success(f"🧠 **{qtd_rec_sant_s}** item(ns) desta fatura foram classificados automaticamente pelas suas regras aprendidas!")
-                    
+                    if qtd_rec_pdf_s > 0:
+                        st.success(f"🧠 **{qtd_rec_pdf_s}** item(ns) desta fatura foram classificados automaticamente pelas suas regras aprendidas!")
+
                     config_colunas = {
                         "Subcategoria": st.column_config.SelectboxColumn("Categoria (Ícone) 🏷️", options=TODAS_SUBCATEGORIAS, required=True),
                         "Categoria": st.column_config.SelectboxColumn("Regra 50/30/20", options=["Necessidade (50%)", "Desejo (30%)", "Investimento (20%)", "Renda (Não se aplica)"], required=True),
@@ -286,17 +312,25 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                         "Parcela": st.column_config.TextColumn("Parcela", disabled=True),
                         "Descrição": st.column_config.TextColumn("Descrição (Editável)")
                     }
-                    
-                    df_final = st.data_editor(df_editor, column_config=config_colunas, width="stretch", hide_index=True, key=f"editor_santander_{arquivo.name}")
-                    
-                    projetar_parcelas = st.checkbox("Projetar parcelas futuras automaticamente? (Cuidado com faturas antigas repetidas)", value=False, key=f"chk_proj_santander_{arquivo.name}")
-                    data_padrao_pgto = pd.to_datetime(venc_salvo).date() if venc_salvo else date.today()
-                    data_pagamento_fatura = st.date_input("Qual é a data real de pagamento/vencimento desta fatura?", value=data_padrao_pgto, key=f"data_pgto_sant_{arquivo.name}")
-                    
-                    if st.button("💳 Salvar Fatura Santander", type="primary", key=f"btn_salvar_santander_{arquivo.name}"):
+
+                    df_final = st.data_editor(df_editor, column_config=config_colunas, width="stretch", hide_index=True, key=f"editor_pdf_{arquivo.name}")
+
+                    c_pdf_b1, c_pdf_b2 = st.columns([1.3, 1.0])
+                    with c_pdf_b1:
+                        banco_cartao = st.text_input(
+                            "💳 Nome do Cartão / Banco:",
+                            value=banco_det,
+                            key=f"banco_pdf_{arquivo.name}",
+                            help="Detectado automaticamente! Você pode renomear (ex.: Cartão Nubank Black).",
+                        ).strip() or banco_det
+                    with c_pdf_b2:
+                        data_padrao_pgto = pd.to_datetime(venc_salvo).date() if venc_salvo else date.today()
+                        data_pagamento_fatura = st.date_input("📅 Vencimento / Pagamento da Fatura:", value=data_padrao_pgto, key=f"data_pgto_pdf_{arquivo.name}")
+
+                    projetar_parcelas = st.checkbox("Projetar parcelas futuras automaticamente? (Cuidado com faturas antigas repetidas)", value=False, key=f"chk_proj_pdf_{arquivo.name}")
+
+                    if st.button(f"💳 Salvar Fatura ({banco_cartao})", type="primary", key=f"btn_salvar_pdf_{arquivo.name}"):
                         protocolo = str(uuid.uuid4())[:8].upper()
-                        
-                        banco_cartao = "Cartão Santander"
                         ano_fatura = data_pagamento_fatura.year
                         mes_fatura = data_pagamento_fatura.month
                         for idx, row_f in df_final.iterrows():
@@ -305,19 +339,22 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                             cat = row_f['Categoria']
                             subcat = row_f.get('Subcategoria', inferir_subcategoria_icone(desc, tipo, cat))
                             valor = float(row_f['Valor'])
-                            data_str_curta = row_f['Data'] # Vem como 05/12
-                            parcela_txt = row_f['Parcela']
-                            
-                            dia_s, mes_s = data_str_curta.split('/')
-                            ano_compra = ano_fatura - 1 if (int(mes_s) == 12 and mes_fatura == 1) else ano_fatura
-                            data_venc_str = f"{ano_compra}-{mes_s}-{dia_s}"
-                            
+                            data_str_curta = str(row_f['Data']).strip()
+                            parcela_txt = str(row_f['Parcela']).strip()
+
+                            if "/" in data_str_curta and len(data_str_curta) <= 5:
+                                dia_s, mes_s = data_str_curta.split('/')
+                                ano_compra = ano_fatura - 1 if (int(mes_s) == 12 and mes_fatura == 1) else ano_fatura
+                                data_venc_str = f"{ano_compra}-{int(mes_s):02d}-{int(dia_s):02d}"
+                            else:
+                                data_venc_str = str(data_pagamento_fatura)
+
                             inserir_lancamento(tipo, desc, valor, data_venc_str, cat, banco_cartao, "Pago", protocolo, str(data_pagamento_fatura), subcategoria=subcat)
                             if idx in df_editor.index:
-                                orig_fs = df_editor.loc[idx]
-                                if str(cat) != str(orig_fs.get('Categoria', '')) or str(subcat) != str(orig_fs.get('Subcategoria', '')) or str(tipo) != str(orig_fs.get('Tipo', '')):
+                                orig_fp = df_editor.loc[idx]
+                                if str(cat) != str(orig_fp.get('Categoria', '')) or str(subcat) != str(orig_fp.get('Subcategoria', '')) or str(tipo) != str(orig_fp.get('Tipo', '')):
                                     database.aprender_regra_classificacao(user_id, desc, valor, tipo, subcat, cat)
-                            
+
                             if projetar_parcelas and parcela_txt != "-":
                                 try:
                                     atual, total = map(int, parcela_txt.split('/'))
@@ -329,23 +366,29 @@ def render_faturas(user_id, nome_usuario="", manu_face_b64=""):
                                             inserir_lancamento(tipo, desc_futura, valor, data_futura.strftime('%Y-%m-%d'), cat, banco_cartao, "A Pagar", protocolo, data_futura.strftime('%Y-%m-%d'), subcategoria=subcat)
                                 except Exception as e:
                                     st.error(f"Erro ao projetar parcela de {desc}: {e}")
-                                    
+
                         st.session_state["msg_fatura_salva_com"] = (
-                            f"✅ Fatura Santander '{arquivo.name}' ({len(df_final)} lançamentos • R$ {soma_total:,.2f}) importada e gravada com sucesso!"
+                            f"✅ Fatura {banco_cartao} '{arquivo.name}' ({len(df_final)} lançamentos • R$ {soma_total:,.2f}) importada e gravada com sucesso!"
                         )
-                        if cache_key_sant in st.session_state:
-                            del st.session_state[cache_key_sant]
+                        if cache_key_pdf in st.session_state:
+                            del st.session_state[cache_key_pdf]
                         st.rerun()
                     st.markdown("---")
                     continue
                     
-                # Lógica original de Excel (Itaú)
+                # Lógica para Excel (.xlsx/.xls) e CSV (Itaú, Nubank, Inter, C6, etc.)
                 cache_key_excel = f"df_excel_{arquivo.name}_{arquivo.size}"
                 if cache_key_excel not in st.session_state:
                     if hasattr(arquivo, 'seek'):
                         arquivo.seek(0)
-                    # Lê o excel inteiro de uma vez (evita problemas de fechar o arquivo na memória)
-                    df_raw = pd.read_excel(arquivo, header=None)
+                    if arquivo.name.lower().endswith(".csv"):
+                        raw_csv = arquivo.read()
+                        texto_csv = raw_csv.decode("utf-8", errors="ignore")
+                        sep_csv = ";" if texto_csv.count(";") > texto_csv.count(",") else ","
+                        import io as _io_csv
+                        df_raw = pd.read_csv(_io_csv.StringIO(texto_csv), sep=sep_csv, header=None)
+                    else:
+                        df_raw = pd.read_excel(arquivo, header=None)
                     
                     # Procura qual linha tem a palavra 'Data' e 'Valor' juntas
                     linha_cabecalho = None

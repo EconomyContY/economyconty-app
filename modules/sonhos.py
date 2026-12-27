@@ -43,13 +43,15 @@ def render_sonhos(user_id, nome_usuario="", manu_face_b64=""):
 
     avatar_elem = f'<img src="data:image/png;base64,{manu_face_b64}" style="width: 50px; height: 50px; border-radius: 50%; border: 2px solid #C2A35C; object-fit: cover; box-shadow: 0 0 10px rgba(194,163,92,0.35);" />' if manu_face_b64 else '<div style="width: 50px; height: 50px; border-radius: 50%; background: #C2A35C; color: #193035; display: flex; align-items: center; justify-content: center; font-weight: 700;">EC</div>'
 
+    import html as _html_s
+    nome_seguro_s = _html_s.escape(str(nome_usuario or "Investidor"))
     st.markdown(f"""
         <div style='background: linear-gradient(135deg, rgba(25, 48, 53, 0.92) 0%, rgba(14, 54, 70, 0.95) 100%); border: 1px solid rgba(194, 163, 92, 0.35); border-left: 5px solid #C2A35C; padding: 14px 20px; border-radius: 12px; margin-bottom: 18px; display: flex; align-items: center; gap: 16px; box-shadow: 0 8px 25px rgba(0,0,0,0.3);'>
             {avatar_elem}
             <div>
                 <div style="font-size: 0.72rem; color: #C2A35C; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;">Planejamento Futuro & Caixinhas • EconomyContY</div>
                 <div style="color: #F9F8F4; font-size: 0.9rem; margin-top: 2px;">
-                    Olá, <b>{nome_usuario or 'Investidor'}</b>! Transforme cada objetivo em uma <b>Caixinha conectada ao seu Patrimônio</b> e acompanhe exatamente quantos <b>% faltam</b> a cada novo aporte!
+                    Olá, <b>{nome_seguro_s}</b>! Transforme cada objetivo em uma <b>Caixinha conectada ao seu Patrimônio</b> e acompanhe exatamente quantos <b>% faltam</b> a cada novo aporte!
                 </div>
             </div>
         </div>

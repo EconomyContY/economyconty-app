@@ -44,12 +44,10 @@ def extrair_dados_recibo_ia(image_bytes, api_key=None):
     otimizada = redimensionar_e_otimizar_imagem(image_bytes)
     b64_image = base64.b64encode(otimizada).decode('utf-8')
     
-    # Se houver uma chave de API do Google Gemini fornecida, usa a visão multimodal Gemini 1.5 Flash
+    # Se houver uma chave de API do Google Gemini fornecida, usa cascata moderna (Gemini 2.5 -> 2.0 Flash)
     if api_key and len(api_key.strip()) > 10:
         try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key.strip()}"
             headers = {"Content-Type": "application/json"}
-            
             prompt = """
             Você é um assistente contábil especializado em ler cupons fiscais e recibos brasileiros (NFC-e, SAT, recibos manuais).
             Analise a imagem deste cupom fiscal ou recibo e extraia EXATAMENTE em formato JSON puro:
@@ -62,7 +60,7 @@ def extrair_dados_recibo_ia(image_bytes, api_key=None):
             }
             Atenção: retorne APENAS o JSON válido, sem crases de markdown e sem explicações adicionais.
             """
-            
+
             payload = {
                 "contents": [{
                     "parts": [
@@ -80,9 +78,20 @@ def extrair_dados_recibo_ia(image_bytes, api_key=None):
                     "response_mime_type": "application/json"
                 }
             }
-            
-            response = requests.post(url, headers=headers, json=payload, timeout=25)
-            if response.status_code == 200:
+
+            response = None
+            modelo_usado = "gemini-2.5-flash"
+            for modelo_cand in ("gemini-2.5-flash", "gemini-2.0-flash"):
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo_cand}:generateContent?key={api_key.strip()}"
+                resp_cand = requests.post(url, headers=headers, json=payload, timeout=25)
+                response = resp_cand
+                modelo_usado = modelo_cand
+                if resp_cand.status_code == 200:
+                    break
+                if resp_cand.status_code not in (404, 429, 500, 503):
+                    break
+
+            if response is not None and response.status_code == 200:
                 res_data = response.json()
                 texto_json = res_data['candidates'][0]['content']['parts'][0]['text']
                 # Limpar possíveis crases e formatação markdown
@@ -92,7 +101,7 @@ def extrair_dados_recibo_ia(image_bytes, api_key=None):
                 dados = json.loads(texto_json)
                 return {
                     "sucesso": True,
-                    "origem_ia": "Google Gemini Vision AI (Visão Multimodal)",
+                    "origem_ia": f"Google Gemini Vision AI ({modelo_usado})",
                     "estabelecimento": str(dados.get("estabelecimento", "Estabelecimento Comercial")),
                     "valor_total": float(dados.get("valor_total", 0.0)),
                     "data": str(dados.get("data", datetime.now().strftime("%Y-%m-%d"))),

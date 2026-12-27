@@ -11,14 +11,14 @@ from email.mime.text import MIMEText
 from PIL import Image, ImageDraw, ImageFont
 
 
-EMAIL_DESTINO_PADRAO = "emanuela.freimed@gmail.com"
+EMAIL_DESTINO_PADRAO = "fbconsulte@economyconty.com.br"
 
 TITULO_TERMO_PILOTO = "TERMO DE PARTICIPAÇÃO E USO — TESTE PILOTO ECONOMYCONTY"
 
 SECOES_TERMO_PILOTO = [
     (
         "1. OBJETIVO",
-        "O EconomyContY é uma plataforma de organização e gestão financeira pessoal, disponível em https://economyconty.streamlit.app/. O teste piloto, gratuito, será realizado de 16/11/2026 a 20/12/2026 com um grupo inicial de 10 participantes, sob responsabilidade de Fb Consulte Economy ContY."
+        "O EconomyContY é uma plataforma de organização e gestão financeira pessoal, disponível em https://economyconty.streamlit.app/. O teste piloto, gratuito e exclusivo para maiores de 18 anos, realiza-se até 31/12/2026 com um grupo inicial de participantes, sob responsabilidade de E K F BASTOS FB CONSULTE ECONOMYCONTY FINANCE & CONSULTING (EconomyContY), CNPJ 69.914.088/0001-53, sede em Valparaíso de Goiás/GO."
     ),
     (
         "2. PARTICIPAÇÃO VOLUNTÁRIA",
@@ -50,7 +50,7 @@ SECOES_TERMO_PILOTO = [
     ),
     (
         "8. PRIVACIDADE",
-        "O Aviso de Privacidade descreve o tratamento de dados pessoais no piloto. Antes do envio de informações pessoais ou financeiras para a consultoria, serão informados os dados solicitados, sua finalidade e o canal de envio."
+        "O tratamento de dados pessoais observa os Termos de Uso e Aviso de Privacidade (LGPD) do EconomyContY, incluindo os direitos do art. 18 da Lei nº 13.709/2018 e a exclusão definitiva da conta no próprio aplicativo. Canal oficial de privacidade (DPO): fbconsulte@economyconty.com.br | WhatsApp Comercial: (61) 99610-4437."
     ),
     (
         "9. ENCERRAMENTO",

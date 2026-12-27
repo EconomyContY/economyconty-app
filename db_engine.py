@@ -64,6 +64,8 @@ _TABELAS_COM_ID = {
     "anotacoes_vencimentos",
     "pagamentos_asaas",
     "sessoes_ativas",
+    "registros_acesso",
+    "regras_classificacao",
 }
 
 

@@ -1078,6 +1078,11 @@ CONFIG_COMERCIAL_PADRAO = {
     "smtp_porta": "587",
     "asaas_env": "sandbox",
     "asaas_api_key": "",
+    "avatar_video_provedor": "loop_gratis",
+    "avatar_video_api_key": "",
+    "avatar_video_face_id": "",
+    "avatar_video_source_url": "",
+    "avatar_video_apenas_vip": "1",
 }
 
 

@@ -3,6 +3,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from datetime import datetime, date
+import html as _html_escape_mod
 import os
 import db_engine
 import database
@@ -41,7 +42,8 @@ from auth import (
     listar_todos_pagamentos_asaas, ativar_plano_por_pagamento,
     atualizar_status_pagamento_asaas, sincronizar_pagamentos_usuario_asaas,
     criar_sessao_persistente, validar_sessao_persistente, revogar_sessao_persistente,
-    eh_usuario_admin, usuario_tem_acesso_ativo
+    eh_usuario_admin, usuario_tem_acesso_ativo, excluir_conta_completa,
+    exportar_dados_titular_lgpd, verificar_bloqueio_tentativas, TERMO_LGPD_VERSAO
 )
 from database import (
     init_db, adicionar_lancamento, excluir_lancamento, 
@@ -708,7 +710,11 @@ if not st.session_state.usuario_logado:
         with tab_login:
             identificador = st.text_input("Usuário ou E-mail", key="login_user", placeholder="ex: seu.usuario ou seu@email.com")
             senha = st.text_input("Senha", type="password", key="login_pass", placeholder="••••••••")
-            manter_conectado = st.checkbox("🔐 Manter conectado neste dispositivo (só sair ao clicar em Sair)", value=True, key="chk_keep_logged_com")
+            manter_conectado = st.checkbox(
+                "🔐 Manter conectado neste dispositivo (usa cookie técnico de sessão — desmarque em dispositivos compartilhados)",
+                value=True,
+                key="chk_keep_logged_com",
+            )
             
             if st.button("ACESSAR PLATAFORMA", use_container_width=True):
                 if not identificador or not senha:
@@ -737,7 +743,11 @@ if not st.session_state.usuario_logado:
                         st.session_state["nav_menu_comercial"] = "🌡️ Termômetro 50/30/20"
                         st.rerun()
                     else:
-                        st.error("Credenciais inválidas. Verifique seu usuário e senha.")
+                        _bloq_lg, _ = verificar_bloqueio_tentativas(identificador, eventos_falha=("login_falha",), janela_minutos=15, max_falhas=5)
+                        if _bloq_lg:
+                            st.error("⏳ Muitas tentativas incorretas seguidas. Por segurança, aguarde 15 minutos antes de tentar novamente ou use 'Esqueci minha senha'.")
+                        else:
+                            st.error("Credenciais inválidas. Verifique seu usuário e senha.")
 
             with st.expander("🔑 Esqueci minha senha (Redefinir acesso)", expanded=False):
                 st.caption("Informe seu **usuário ou e-mail cadastrado** para receber um código de **6 dígitos** (válido por 15 minutos) e criar uma nova senha.")
@@ -799,7 +809,7 @@ if not st.session_state.usuario_logado:
                 <span style="font-size: 0.70rem; color: #6B7280;">© Todos os direitos reservados • Emanuela Freires</span>
             </div>
             """)
-            with st.expander("📜 Consultar Termo de Uso, Segurança de Dados (LGPD) e Regras de Teste", expanded=False):
+            with st.expander("📜 Consultar Termos de Uso e Aviso de Privacidade (LGPD)", expanded=False):
                 st.markdown(TERMO_ACEITE_LGPD_TEXTO)
             
         with tab_cadastro:
@@ -807,13 +817,18 @@ if not st.session_state.usuario_logado:
             novo_nome = st.text_input("Seu Nome Completo", key="cad_nome", placeholder="Ex: Maria Clara Souza")
             novo_user = st.text_input("Escolha um Nome de Usuário", key="cad_user", placeholder="Ex: maria.clara")
             novo_email = st.text_input("Seu E-mail", key="cad_email", placeholder="Ex: maria@email.com")
-            nova_senha = st.text_input("Crie uma Senha (mín. 6 dígitos)", type="password", key="cad_pass", placeholder="••••••••")
+            nova_senha = st.text_input("Crie uma Senha (mín. 6 dígitos; recomendamos 8+ com letras e números)", type="password", key="cad_pass", placeholder="••••••••")
             
-            with st.expander("📜 Ler Termo de Uso e Privacidade de Dados (LGPD — Obrigatório)", expanded=False):
+            with st.expander(f"📜 Ler Termos de Uso e Aviso de Privacidade — LGPD (Versão {TERMO_LGPD_VERSAO})", expanded=False):
                 st.markdown(TERMO_ACEITE_LGPD_TEXTO)
                 
+            declaro_18 = st.checkbox(
+                "✅ Declaro ter 18 anos ou mais (ou ser legalmente emancipado(a)).",
+                value=False,
+                key="cad_maior_18"
+            )
             aceite_lgpd = st.checkbox(
-                "✅ Li e concordo com os Termos de Uso e Diretrizes de Segurança de Dados (LGPD) do EconomyContY.",
+                "✅ Li e concordo expressamente com os Termos de Uso e Aviso de Privacidade (LGPD) do EconomyContY.",
                 value=False,
                 key="cad_aceite_lgpd"
             )
@@ -821,10 +836,19 @@ if not st.session_state.usuario_logado:
             if st.button("CRIAR MINHA CONTA GRÁTIS (7 DIAS)", use_container_width=True):
                 if not novo_nome or not novo_user or not nova_senha:
                     st.warning("Preencha nome, usuário e senha para cadastrar.")
+                elif not declaro_18:
+                    st.warning("⚠️ O EconomyContY é exclusivo para maiores de 18 anos. Marque a caixa de declaração de maioridade para continuar.")
                 elif not aceite_lgpd:
-                    st.warning("⚠️ Para criar sua conta, é obrigatório ler e marcar o aceite do Termo de Uso e Segurança de Dados (LGPD).")
+                    st.warning("⚠️ Para criar sua conta, é obrigatório ler e marcar expressamente o aceite dos Termos de Uso e Aviso de Privacidade (LGPD).")
                 else:
-                    ok, msg, uid = cadastrar_usuario(novo_user, novo_nome, novo_email, nova_senha, aceitou_termos=aceite_lgpd)
+                    ok, msg, uid = cadastrar_usuario(
+                        novo_user,
+                        novo_nome,
+                        novo_email,
+                        nova_senha,
+                        aceitou_termos=aceite_lgpd,
+                        maior_18=declaro_18,
+                    )
                     if ok:
                         st.success(msg)
                         html_bv_novo = gerar_html_email_boas_vindas(
@@ -971,7 +995,7 @@ if _precisa_termo_agora:
             </span>
         </div>
         <div style="margin-top: 10px; font-size: 0.88rem; color: #D7E6E9;">
-            Olá, <b>{nome_usuario.split()[0]}</b>! Para facilitar sua participação, <b>você não precisa assinar pelo GOV.BR</b>. Basta ler o termo abaixo, marcar o aceite e confirmar sua assinatura eletrônica aqui mesmo — o PDF assinado é gerado automaticamente e enviado para a equipe da <b>Emanuela Freires</b>.
+            Olá, <b>{_html_escape_mod.escape(str(nome_usuario.split()[0] if nome_usuario else ''))}</b>! Para facilitar sua participação, <b>você não precisa assinar pelo GOV.BR</b>. Basta ler o termo abaixo, marcar o aceite e confirmar sua assinatura eletrônica aqui mesmo — o PDF assinado é gerado automaticamente e enviado para a equipe da <b>Emanuela Freires</b>.
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -1160,7 +1184,7 @@ with st.sidebar:
     <div class="notranslate" translate="no" style="padding: 6px 4px 16px 4px; margin-bottom: 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.15); display: flex; align-items: center;">
         {avatar_html}
         <div style="overflow: hidden;">
-            <div style="font-weight: 600; font-size: 1.12rem; color: #FFFFFF; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{nome_usuario}</div>
+            <div style="font-weight: 600; font-size: 1.12rem; color: #FFFFFF; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{_html_escape_mod.escape(str(nome_usuario or ''))}</div>
             <div style="font-size: 0.94rem; color: #E2EEF0; margin-top: 3px; font-weight: 500;">Saldo: <b style="color: #FFDE7A;">{_saldo_sb_curto}</b></div>
         </div>
     </div>
@@ -1180,6 +1204,8 @@ with st.sidebar:
             "bg_ativo": "rgba(56, 189, 248, 0.28)",
             "itens": [
                 ("📖  Guia: Como Usar o App", "📖 Guia de Como Usar"),
+                ("✨  Fale com a Manu", "✨ Fale com a Manu"),
+                ("💬  Central de Dúvidas", "💬 Central de Dúvidas"),
             ],
         },
         {
@@ -1338,7 +1364,23 @@ with st.sidebar:
         st.session_state["painel_util_sb"] = None if st.session_state["painel_util_sb"] == "contact" else "contact"
         st.rerun()
     if st.session_state["painel_util_sb"] == "contact":
-        st.caption("📩 **Suporte EconomyContY:**\nEnvie dúvidas ou sugestões para a equipe técnica ou acesse **⚙️ Configurações**.")
+        from manu_assistant import gerar_link_whatsapp_duvidas
+        _cfg_sb_wpp = obter_config_planos()
+        _url_wpp_sb = gerar_link_whatsapp_duvidas(
+            _cfg_sb_wpp.get("whatsapp_comercial", ""),
+            nome_usuario=st.session_state.get("nome_usuario", ""),
+            assunto="Suporte / Dúvida no EconomyContY",
+        )
+        if _url_wpp_sb:
+            st.link_button("📲 WhatsApp Corporativo", _url_wpp_sb, use_container_width=True, type="primary")
+        if st.button("✨ Fale com a Manu", key="btn_sb_ir_manu_ia", use_container_width=True):
+            st.session_state["nav_menu_comercial"] = "✨ Fale com a Manu"
+            st.session_state["_acao_sidebar_com"] = ("recolher", int(datetime.now().timestamp() * 1_000_000))
+            st.rerun()
+        if st.button("💬 Central de Dúvidas", key="btn_sb_ir_central_duv", use_container_width=True):
+            st.session_state["nav_menu_comercial"] = "💬 Central de Dúvidas"
+            st.session_state["_acao_sidebar_com"] = ("recolher", int(datetime.now().timestamp() * 1_000_000))
+            st.rerun()
 
     if st.button("🚪  Sair da Conta", key="btn_sb_logout", use_container_width=True, type="secondary"):
         _tk_sair = st.session_state.pop("_session_token_com", "") or _ler_cookie_com()
@@ -1476,7 +1518,7 @@ if _acesso_usr["liberado"] and _acesso_usr.get("em_trial"):
             st.session_state["nav_menu_comercial"] = "👑 Planos & Consultoria"
             st.rerun()
 
-if not _acesso_usr["liberado"] and ("Planos" not in menu and "Consultoria" not in menu and "Minha Conta" not in menu):
+if not _acesso_usr["liberado"] and ("Planos" not in menu and "Consultoria" not in menu and "Minha Conta" not in menu and "Fale com a Manu" not in menu and "Central de Dúvidas" not in menu):
     st.html(f"""
     <div style="background: linear-gradient(145deg, rgba(16, 62, 78, 0.94), rgba(8, 28, 38, 0.98)); border: 2px solid #FFD86B; border-radius: 18px; padding: 26px 24px; margin: 12px 0 18px 0; text-align: center; box-shadow: 0 16px 38px rgba(0,0,0,0.45);">
         <div style="font-size: 2.2rem; margin-bottom: 6px;">👑</div>
@@ -2049,6 +2091,51 @@ elif "Lembretes" in menu or "Anotações" in menu:
             st.success("✅ Suas anotações livres foram salvas!")
             st.rerun()
 
+elif "Fale com a Manu" in menu or "Central de Dúvidas" in menu:
+    from manu_assistant import (
+        render_fale_com_a_manu,
+        render_central_de_duvidas,
+        obter_chave_gemini_disponivel,
+        montar_contexto_financeiro_manu,
+    )
+    _cfg_duv_com = obter_config_planos()
+    _chave_gem_duv = st.session_state.get("gemini_api_key") or obter_chave_gemini_disponivel(st.secrets)
+    try:
+        _df_lanc_m = database.listar_lancamentos(user_id)
+        _df_lemb_m = database.listar_anotacoes_vencimentos(user_id)
+        _sld_ini_m = database.obter_saldo_inicial(user_id) if hasattr(database, "obter_saldo_inicial") else 0.0
+        _ctx_manu_com = montar_contexto_financeiro_manu(_df_lanc_m, _df_lemb_m, saldo_inicial=_sld_ini_m)
+    except Exception:
+        _ctx_manu_com = None
+    if "Fale com a Manu" in menu:
+        render_fale_com_a_manu(
+            st_mod=st,
+            nome_usuario=nome_usuario,
+            whatsapp_comercial=_cfg_duv_com.get("whatsapp_comercial", ""),
+            manu_face_b64=manu_face_b64,
+            chave_gemini=_chave_gem_duv,
+            contexto_app=_ctx_manu_com,
+            key_prefix=f"fale_manu_com_{user_id}",
+            render_cabecalho_fn=render_cabecalho_pagina,
+            render_footer_fn=render_footer_economyconty,
+            config_avatar=_cfg_duv_com,
+            usuario_eh_vip=("vip" in str(st.session_state.get("plano_usuario", "")).lower() or st.session_state.get("papel_usuario") == "admin"),
+        )
+    else:
+        render_central_de_duvidas(
+            st_mod=st,
+            nome_usuario=nome_usuario,
+            whatsapp_comercial=_cfg_duv_com.get("whatsapp_comercial", ""),
+            manu_face_b64=manu_face_b64,
+            chave_gemini=_chave_gem_duv,
+            contexto_app=_ctx_manu_com,
+            key_prefix=f"central_duv_com_{user_id}",
+            render_cabecalho_fn=render_cabecalho_pagina,
+            render_footer_fn=render_footer_economyconty,
+            config_avatar=_cfg_duv_com,
+            usuario_eh_vip=("vip" in str(st.session_state.get("plano_usuario", "")).lower() or st.session_state.get("papel_usuario") == "admin"),
+        )
+
 elif "Guia" in menu:
     render_cabecalho_pagina(
         icone="📖",
@@ -2569,7 +2656,7 @@ elif "Minha Conta" in menu:
         st.markdown(f"""
             <div class='kpi-card' style='margin-bottom: 16px;'>
                 <div class='kpi-label'>Perfil do Usuário</div>
-                <div style='font-size: 1.2rem; font-weight: 700; color: #FFFFFF;'>{nome_usuario}</div>
+                <div style='font-size: 1.2rem; font-weight: 700; color: #FFFFFF;'>{_html_escape_mod.escape(str(nome_usuario or ''))}</div>
                 <div style='color: #94A3B8; font-size: 0.85rem; margin-top: 4px;'>ID da Conta: #{user_id}</div>
                 <div style='color: #D4AF37; font-size: 0.85rem; margin-top: 4px;'>Plano Atual: {_st_ass_cfg.get('plano', st.session_state.plano_usuario)}</div>
                 {_exp_cfg_html}
@@ -2623,14 +2710,62 @@ elif "Minha Conta" in menu:
                     else:
                         st.error(msg)
 
-        st.markdown("#### 🛡️ Segurança de Dados (LGPD)")
+        st.markdown("#### 🛡️ Segurança & Privacidade (LGPD)")
         st.markdown("""
             <div style='background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 10px; padding: 12px 16px; margin-bottom: 10px; font-size: 0.84rem; color: #E2EEF0;'>
-                ✅ <b>Proteção LGPD Ativa:</b> Seus dados são isolados por <code>user_id</code>, trafegam com criptografia SSL e sua senha é protegida por <code>SHA-256 + Salt</code>.
+                ✅ <b>Proteção LGPD Ativa:</b> Seus dados são isolados por <code>user_id</code>, trafegam com criptografia HTTPS/TLS e sua senha é protegida com <code>Argon2id</code>.<br>
+                📧 <b>Privacidade / DPO:</b> <code>fbconsulte@economyconty.com.br</code> • 📱 <b>WhatsApp:</b> (61) 99610-4437
             </div>
         """, unsafe_allow_html=True)
-        with st.expander("📜 Visualizar Termo Completo de Uso & Privacidade (LGPD)", expanded=False):
+        with st.expander(f"📜 Visualizar Termos de Uso & Aviso de Privacidade (LGPD — v{TERMO_LGPD_VERSAO})", expanded=False):
             st.markdown(TERMO_ACEITE_LGPD_TEXTO)
+
+        import json as _json_lgpd_exp
+        _pacote_lgpd_usr = exportar_dados_titular_lgpd(user_id)
+        st.download_button(
+            label="📥 Baixar Cópia Completa dos Meus Dados (Portabilidade LGPD — JSON)",
+            data=_json_lgpd_exp.dumps(_pacote_lgpd_usr, ensure_ascii=False, indent=2, default=str).encode("utf-8"),
+            file_name=f"meus_dados_economyconty_lgpd_{datetime.now().strftime('%Y%m%d')}.json",
+            mime="application/json",
+            use_container_width=True,
+            key="dl_portabilidade_lgpd_usr",
+        )
+
+        with st.expander("🗑️ Excluir Minha Conta e Todos os Meus Dados Definitivamente (Art. 18 LGPD)", expanded=False):
+            st.warning(
+                "⚠️ **Atenção — Ação Irreversível:** Ao confirmar abaixo, sua conta e **todos os seus dados financeiros** "
+                "(lançamentos, faturas, metas, patrimônio, lembretes, regras e credenciais) serão apagados definitivamente do banco ativo. "
+                "Recomendamos exportar seu extrato antes, se desejar manter uma cópia."
+            )
+            with st.form("form_excluir_conta_lgpd"):
+                senha_exc = st.text_input("Digite sua senha atual para confirmar:", type="password", key="exc_conta_senha")
+                texto_exc = st.text_input("Digite a palavra EXCLUIR em maiúsculas:", placeholder="EXCLUIR", key="exc_conta_palavra")
+                ciente_exc = st.checkbox(
+                    "Estou ciente de que esta exclusão é permanente e não poderá ser desfeita.",
+                    value=False,
+                    key="exc_conta_ciente",
+                )
+                if st.form_submit_button("🗑️ EXCLUIR MINHA CONTA DEFINITIVAMENTE", use_container_width=True):
+                    if not ciente_exc:
+                        st.error("⚠️ Marque a caixa de ciência para prosseguir com a exclusão da conta.")
+                    elif texto_exc.strip() != "EXCLUIR":
+                        st.error("⚠️ Digite exatamente a palavra EXCLUIR para confirmar.")
+                    elif not senha_exc:
+                        st.error("⚠️ Informe sua senha atual.")
+                    else:
+                        ok_exc, msg_exc = excluir_conta_completa(user_id, senha_exc)
+                        if ok_exc:
+                            _tk_exc = st.session_state.pop("_session_token_com", "") or _ler_cookie_com()
+                            if _tk_exc:
+                                revogar_sessao_persistente(_tk_exc)
+                            st.session_state["_limpar_cookie_com"] = True
+                            st.session_state.usuario_logado = False
+                            st.session_state.user_id = None
+                            st.session_state.nome_usuario = ""
+                            st.success(msg_exc)
+                            st.rerun()
+                        else:
+                            st.error(msg_exc)
 
     # 🔒 BLINDAGEM DE SEGURANÇA (LGPD): Painéis administrativos exclusivos para a administradora
     if not _eh_admin_cfg:
@@ -2687,6 +2822,62 @@ elif "Minha Conta" in menu:
                     "link_checkout_vip": in_l_vip,
                 })
                 st.success("✅ Preços e links de pagamento atualizados com sucesso na Vitrine de Planos!")
+                st.rerun()
+
+    st.markdown("---")
+    st.markdown("#### 🎥 Avatar em Videoconferência da Manu (Modelo Híbrido: Loop Grátis / D-ID / HeyGen)")
+    st.caption("Por padrão, a videoconferência da Manu roda no **modo Loop Animado + Voz + Legendas (Custo R$ 0/usuário)**. Quando desejar ativar sincronia labial sílaba por sílaba (ex.: exclusivo para clientes VIP), basta conectar sua chave **D-ID** ou **HeyGen** abaixo.")
+    with st.expander("🎬 Configurar Lip-Sync em Tempo Real da Manu (Simli AI / D-ID / HeyGen)", expanded=False):
+        st.caption(
+            "💡 **Mais barato e em tempo real:** **Simli AI** (~R$ 0,06/min + **50 min/mês grátis** para testar). "
+            "Crie conta em `app.simli.com`, suba a imagem `manu_personagem_chat.jpg` (ou `manu_face.png`) para gerar o **Face ID**, e cole abaixo!"
+        )
+        with st.form("form_config_avatar_video_adm"):
+            op_prov_av = ["loop_gratis", "simli", "did", "heygen"]
+            rot_prov_av = {
+                "loop_gratis": "🎥 Videoconferência em Loop + Voz HD + Legendas (Custo R$ 0)",
+                "simli": "⚡ Simli AI — Lip-Sync ao Vivo em Tempo Real (~R$ 0,06/min • Recomendado)",
+                "did": "🤩 D-ID Talks API (Lip-Sync por vídeo — ~R$ 2,50/min)",
+                "heygen": "🤩 HeyGen Interactive Avatar (Streaming ao vivo — Pago por minuto)",
+            }
+            prov_atual = cfg_atual_adm.get("avatar_video_provedor", "loop_gratis")
+            if prov_atual not in op_prov_av:
+                prov_atual = "loop_gratis"
+            in_prov_av = st.selectbox(
+                "Modo de vídeo da Manu:",
+                op_prov_av,
+                index=op_prov_av.index(prov_atual),
+                format_func=lambda k: rot_prov_av[k],
+            )
+            in_key_av = st.text_input(
+                "🔑 Chave de API (Simli / D-ID / HeyGen — ou configure SIMLI_API_KEY nos Secrets):",
+                value=cfg_atual_adm.get("avatar_video_api_key", ""),
+                type="password",
+                placeholder="Cole aqui sua SIMLI_API_KEY (ou D-ID / HeyGen)",
+            )
+            in_face_av = st.text_input(
+                "🪪 Face ID da Manu na Simli AI (ou configure SIMLI_FACE_ID nos Secrets):",
+                value=cfg_atual_adm.get("avatar_video_face_id", ""),
+                placeholder="Ex.: 14c60d62-6ebf-424d-b626-1f4f91c33b04",
+            )
+            in_src_av = st.text_input(
+                "🖼️ URL pública da foto da Manu (apenas se usar D-ID):",
+                value=cfg_atual_adm.get("avatar_video_source_url", ""),
+                placeholder="Ex.: https://raw.githubusercontent.com/.../manu_personagem_chat.jpg",
+            )
+            in_vip_av = st.checkbox(
+                "👑 Proteger margem: usar Lip-Sync pago (Simli/D-ID/HeyGen) apenas para clientes VIP e Admin (demais usam Loop Grátis)",
+                value=str(cfg_atual_adm.get("avatar_video_apenas_vip", "1")) != "0",
+            )
+            if st.form_submit_button("💾 SALVAR CONFIGURAÇÃO DE VIDEOCONFERÊNCIA DA MANU", use_container_width=True):
+                _db_cfg_adm.salvar_config_comercial({
+                    "avatar_video_provedor": in_prov_av,
+                    "avatar_video_api_key": in_key_av.strip(),
+                    "avatar_video_face_id": in_face_av.strip(),
+                    "avatar_video_source_url": in_src_av.strip(),
+                    "avatar_video_apenas_vip": "1" if in_vip_av else "0",
+                })
+                st.success("✅ Configuração da Videoconferência da Manu salva com sucesso!")
                 st.rerun()
 
     st.markdown("---")
@@ -2895,9 +3086,9 @@ elif "Minha Conta" in menu:
                             key=f"dl_pdf_adm_{ass_u['id']}"
                         )
                     else:
-                        st.caption("Senha inicial: `piloto2026`")
+                        st.caption("Aguardando assinatura do termo")
                         with st.popover("🔑 Resetar Senha", use_container_width=True):
-                            nova_s_adm = st.text_input("Nova senha:", value="piloto2026", key=f"adm_rst_s_{u_p['id']}")
+                            nova_s_adm = st.text_input("Nova senha temporária:", value="", type="password", placeholder="Mín. 6 caracteres", key=f"adm_rst_s_{u_p['id']}")
                             if st.button("Confirmar Reset", type="primary", use_container_width=True, key=f"btn_adm_rst_{u_p['id']}"):
                                 ok_ar, msg_ar = admin_resetar_senha_usuario(u_p["id"], nova_s_adm)
                                 if ok_ar:
@@ -2946,7 +3137,7 @@ elif "Minha Conta" in menu:
                 pil_user = st.text_input("Usuário de Login (sem espaços) *", placeholder="Ex: maria.souza")
             with cn2:
                 pil_email = st.text_input("E-mail do Participante (Opcional)", placeholder="Ex: maria@email.com")
-                pil_senha = st.text_input("Senha Inicial *", value="piloto2026")
+                pil_senha = st.text_input("Senha Inicial *", value="", type="password", placeholder="Defina uma senha inicial (mín. 6 caracteres)")
             if st.form_submit_button("➕ CRIAR ACESSO DE TESTE PILOTO", use_container_width=True):
                 if not pil_nome.strip() or not pil_user.strip() or not pil_senha.strip():
                     st.warning("⚠️ Preencha Nome Completo, Usuário e Senha Inicial.")
@@ -3042,10 +3233,10 @@ elif "Minha Conta" in menu:
     st.markdown("#### 🛡️ Segurança de Dados (LGPD) & Termo de Aceite do Programa de Testes")
     st.markdown("""
         <div style='background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 10px; padding: 12px 16px; margin-bottom: 12px; font-size: 0.86rem; color: #E2EEF0;'>
-            ✅ <b>Status de Conformidade:</b> Termo de Uso, Privacidade de Dados (LGPD — Lei nº 13.709/2018) e Regras de Teste Beta aceitos e ativos para esta conta. Seus dados são isolados por <code>user_id</code> e protegidos com hash criptográfico <code>SHA-256 + Salt</code>.
+            ✅ <b>Status de Conformidade:</b> Termos de Uso e Aviso de Privacidade (LGPD &amp; CDC) v3.0 ativos. Dados isolados por <code>user_id</code> e senhas protegidas com <code>Argon2id</code>.
         </div>
     """, unsafe_allow_html=True)
-    with st.expander("📜 Visualizar Termo Completo de Aceite, Privacidade (LGPD) e Regras de Teste", expanded=False):
+    with st.expander("📜 Visualizar Termos de Uso e Aviso de Privacidade (LGPD)", expanded=False):
         st.markdown(TERMO_ACEITE_LGPD_TEXTO)
 
     st.markdown("---")
@@ -3066,7 +3257,7 @@ elif "Minha Conta" in menu:
         val_nome_p = dados_u["nome"] if dados_u else ""
         val_login_p = dados_u["usuario"] if dados_u else ""
         val_email_p = dados_u["email"] if dados_u else ""
-        val_senha_p = "123456" if (dados_u and dados_u["usuario"] == "demo") else "Definida no seu cadastro (SHA-256)"
+        val_senha_p = "123456" if (dados_u and dados_u["usuario"] == "demo") else "Definida no seu cadastro (Argon2id)"
 
         p_nome = st.text_input("Nome do Participante:", value=val_nome_p, placeholder="Ex: Carlos Mendes", key="em_p_nome")
         p_login = st.text_input("Usuário de Login (@):", value=val_login_p, placeholder="Ex: carlos.mendes", key="em_p_login")
@@ -3090,7 +3281,7 @@ elif "Minha Conta" in menu:
                 _senha_criar = p_senha_txt.strip()
                 if not p_nome.strip():
                     st.error("Preencha o Nome do Participante antes de criar o acesso.")
-                elif not _senha_criar or "SHA-256" in _senha_criar or len(_senha_criar) < 6:
+                elif not _senha_criar or "Argon2id" in _senha_criar or "SHA-256" in _senha_criar or len(_senha_criar) < 6:
                     st.error("Digite uma senha inicial com pelo menos 6 caracteres no campo 'Texto de Senha exibido no E-mail' (ex: piloto2026).")
                 else:
                     ok_cc, msg_cc, _ = cadastrar_participante_piloto(_login_digitado_norm, p_nome.strip(), _senha_criar, p_email.strip())

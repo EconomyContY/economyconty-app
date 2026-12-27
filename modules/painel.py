@@ -316,8 +316,9 @@ def render_painel_principal(user_id, nome_usuario="", manu_face_b64=""):
                     dt_v_fmt = pd.to_datetime(r_pend['dt_ref']).strftime('%d/%m/%Y')
                     atrasado = pd.to_datetime(r_pend['dt_ref']) < hoje_dt
                     badge_status = "🔴 Vencida" if atrasado else "🟡 Vence em breve"
+                    import html as _html_p
                     sub_icone = r_pend.get('subcategoria', '📋 Outros')
-                    cp1.markdown(f"**{r_pend['descricao']}** <span style='font-size:0.78rem; color:#B5D5DC;'>({sub_icone})</span>", unsafe_allow_html=True)
+                    cp1.markdown(f"**{_html_p.escape(str(r_pend['descricao']))}** <span style='font-size:0.78rem; color:#B5D5DC;'>({_html_p.escape(str(sub_icone))})</span>", unsafe_allow_html=True)
                     cp2.markdown(f"`{dt_v_fmt}` • {badge_status}")
                     val_p_fmt = f"R$ {float(r_pend['valor']):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
                     cp3.markdown(f"**{val_p_fmt}**")
