@@ -796,13 +796,13 @@ if not st.session_state.usuario_logado:
             """)
             
         with tab_cadastro:
-            st.info("🎁 **Teste Grátis por 7 Dias:** Crie sua conta agora sem informar cartão de crédito e use o método completo das 3 Caixinhas!")
+            st.info("🛡️ **Garantia Incondicional de 7 Dias (CDC Art. 49):** Crie sua conta, escolha seu plano e comece hoje — se não gostar, devolvemos 100% do seu dinheiro em até 7 dias!")
             novo_nome = st.text_input("Seu Nome Completo", key="cad_nome", placeholder="Ex: João da Silva")
             novo_user = st.text_input("Escolha um Nome de Usuário", key="cad_user", placeholder="Ex: joao.silva")
             novo_email = st.text_input("Seu E-mail", key="cad_email", placeholder="Ex: joao@email.com")
             nova_senha = st.text_input("Crie uma Senha (mín. 6 dígitos; recomendamos 8+ com letras e números)", type="password", key="cad_pass", placeholder="••••••••")
             
-            with st.expander(f"📜 Ler Termos de Uso e Aviso de Privacidade — LGPD (Versão {TERMO_LGPD_VERSAO})", expanded=False):
+            with st.expander(f"📜 Ler Termos de Uso, LGPD e Política de Cancelamento & Reembolso (Versão {TERMO_LGPD_VERSAO})", expanded=False):
                 st.markdown(TERMO_ACEITE_LGPD_TEXTO)
                 
             declaro_18 = st.checkbox(
@@ -811,18 +811,18 @@ if not st.session_state.usuario_logado:
                 key="cad_maior_18"
             )
             aceite_lgpd = st.checkbox(
-                "✅ Li e concordo expressamente com os Termos de Uso e Aviso de Privacidade (LGPD) do EconomyContY.",
+                "✅ Li e concordo expressamente com os Termos de Uso, Privacidade (LGPD) e Política de Cancelamento e Reembolso (7 dias) do EconomyContY.",
                 value=False,
                 key="cad_aceite_lgpd"
             )
             
-            if st.button("CRIAR MINHA CONTA GRÁTIS (7 DIAS)", use_container_width=True):
+            if st.button("CRIAR MINHA CONTA", use_container_width=True):
                 if not novo_nome or not novo_user or not nova_senha:
                     st.warning("Preencha nome, usuário e senha para cadastrar.")
                 elif not declaro_18:
                     st.warning("⚠️ O EconomyContY é exclusivo para maiores de 18 anos. Marque a caixa de declaração de maioridade para continuar.")
                 elif not aceite_lgpd:
-                    st.warning("⚠️ Para criar sua conta, é obrigatório ler e marcar expressamente o aceite dos Termos de Uso e Aviso de Privacidade (LGPD).")
+                    st.warning("⚠️ Para criar sua conta, é obrigatório ler e marcar expressamente o aceite dos Termos de Uso, Privacidade (LGPD) e Política de Cancelamento & Reembolso.")
                 else:
                     ok, msg, uid = cadastrar_usuario(
                         novo_user,
@@ -853,7 +853,9 @@ if not st.session_state.usuario_logado:
         with tab_planos_login:
             from database import obter_config_comercial as _obter_cfg_login
             _cfg_l = _obter_cfg_login()
-            _wpp_num_l = "".join(c for c in _cfg_l.get("whatsapp_comercial", "") if c.isdigit()) or "5562999999999"
+            _wpp_num_l = "".join(c for c in _cfg_l.get("whatsapp_comercial", "") if c.isdigit()) or "5561996104437"
+            if _wpp_num_l == "5562999999999":
+                _wpp_num_l = "5561996104437"
             _url_mensal_l = _cfg_l.get("link_checkout_mensal") or f"https://wa.me/{_wpp_num_l}?text=Ol%C3%A1%20Emanuela!%20Quero%20assinar%20o%20Plano%20Mensal%20do%20EconomyContY"
             _url_anual_l = _cfg_l.get("link_checkout_anual") or f"https://wa.me/{_wpp_num_l}?text=Ol%C3%A1%20Emanuela!%20Quero%20garantir%20a%20Oferta%20de%20Lan%C3%A7amento%20Anual%20({(_cfg_l['preco_anual_por'])})%20do%20EconomyContY"
             _url_vip_l = _cfg_l.get("link_checkout_vip") or f"https://wa.me/{_wpp_num_l}?text=Ol%C3%A1%20Emanuela!%20Quero%20o%20Plano%20VIP%20(App%20%2B%20Consultoria%20Financeira%20e%20IRPF)"
@@ -1496,15 +1498,25 @@ if _acesso_usr["liberado"] and _acesso_usr.get("em_trial"):
             st.rerun()
 
 if not _acesso_usr["liberado"] and ("Planos" not in menu and "Consultoria" not in menu and "Minha Conta" not in menu and "Central de Dúvidas" not in menu):
+    _titulo_pw = (
+        "Bem-vindo(a)! Escolha seu plano para liberar seu acesso"
+        if _acesso_usr["motivo"] == "aguardando_assinatura"
+        else ("Seu período de avaliação terminou!" if _acesso_usr["motivo"] == "trial_expirado" else "Sua assinatura do EconomyContY venceu!")
+    )
+    _desc_pw = (
+        "Escolha o plano ideal (Pix ou Cartão pelo Asaas) e o seu acesso completo é liberado <b>automaticamente na hora</b>.<br>"
+        "🛡️ <b>Garantia Incondicional de 7 Dias (CDC Art. 49):</b> não gostou, cancelamento e reembolso de <b>100%</b> sem burocracia!"
+        if _acesso_usr["motivo"] == "aguardando_assinatura"
+        else "Fique tranquilo(a): <b>todos os seus lançamentos, metas e patrimônio continuam 100% salvos e protegidos</b>.<br>Escolha seu plano abaixo (Pix ou Cartão pelo Asaas) e o seu acesso volta a ser liberado <b>automaticamente na hora</b>!"
+    )
     st.html(f"""
     <div style="background: linear-gradient(145deg, rgba(16, 62, 78, 0.94), rgba(8, 28, 38, 0.98)); border: 2px solid #FFD86B; border-radius: 18px; padding: 26px 24px; margin: 12px 0 18px 0; text-align: center; box-shadow: 0 16px 38px rgba(0,0,0,0.45);">
         <div style="font-size: 2.2rem; margin-bottom: 6px;">👑</div>
         <div style="font-size: 1.45rem; font-weight: 800; color: #FFFFFF; margin-bottom: 6px;">
-            {'Seu período grátis de 7 dias terminou!' if _acesso_usr['motivo'] == 'trial_expirado' else 'Sua assinatura do EconomyContY venceu!'}
+            {_titulo_pw}
         </div>
         <div style="font-size: 0.94rem; color: #DCEEF2; max-width: 640px; margin: 0 auto; line-height: 1.55;">
-            Fique tranquilo(a): <b>todos os seus lançamentos, metas e patrimônio continuam 100% salvos e protegidos</b>.<br>
-            Escolha seu plano abaixo (Pix ou Cartão pelo Asaas) e o seu acesso volta a ser liberado <b>automaticamente na hora</b>!
+            {_desc_pw}
         </div>
     </div>
     """)
@@ -2709,11 +2721,19 @@ elif "Planos" in menu or "Consultoria" in menu:
     with c_gar:
         st.markdown("""
         <div style="background: rgba(16, 185, 129, 0.10); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: 12px; padding: 12px 18px; font-size: 0.85rem; color: #E2EEF0;">
-            🛡️ <b>Garantia Incondicional de 7 Dias + Segurança LGPD:</b> Você pode assinar, testar todas as funcionalidades com seus dados reais e, se não ficar 100% satisfeito(a), solicitar reembolso integral em até 7 dias.
+            🛡️ <b>Garantia Incondicional de 7 Dias (CDC Art. 49) + Segurança LGPD:</b> Assine com tranquilidade e, se não ficar 100% satisfeito(a), solicite o cancelamento e <b>reembolso integral (100%)</b> em até 7 dias corridos sem burocracia.
         </div>
         """, unsafe_allow_html=True)
     with c_wpp:
         st.link_button("💬 Tirar Dúvidas no WhatsApp", url_duvidas, use_container_width=True)
+
+    with st.expander("📜 Política Completa de Cancelamento e Reembolso (CDC Art. 49)", expanded=False):
+        st.markdown(
+            "- **Direito de Arrependimento (7 dias corridos):** reembolso de **100%** do valor pago se solicitado em até 7 dias corridos após a compra pelo WhatsApp **(61) 99610-4437** ou e-mail **fbconsulte@economyconty.com.br**.\n"
+            "- **Prazo do Estorno:** **Pix** devolvido em até **5 dias úteis** na conta de origem; **Cartão de Crédito** estornado imediatamente no gateway **Asaas** e creditado conforme o fechamento da fatura do cartão.\n"
+            "- **Cancelamento Após 7 Dias (Sem Multa / Sem Fidelidade):** você pode cancelar a renovação a qualquer momento; seu acesso segue ativo até o fim do período já pago, sem nova cobrança no próximo ciclo.\n"
+            "- **Plano VIP + Consultoria Individual:** caso a sessão individual de consultoria já tenha sido efetivamente realizada dentro dos 7 dias, o estorno observará a proporcionalidade dos serviços ainda não prestados."
+        )
 
     _hist_pags_u = listar_pagamentos_usuario(user_id)
     if _hist_pags_u:

@@ -16,11 +16,11 @@ DB_NAME = os.path.join(os.path.dirname(os.path.abspath(__file__)), "financas_com
 _AUTH_DB_READY_KEY = None
 _ARGON2_HASHER = PasswordHasher()
 
-TERMO_LGPD_VERSAO = "3.0 (2026-12-25)"
+TERMO_LGPD_VERSAO = "3.1 (2026-12-27)"
 
 TERMO_ACEITE_LGPD_TEXTO = """
-#### 📜 TERMOS DE USO E AVISO DE PRIVACIDADE (LGPD & CDC) — ECONOMYCONTY
-**Versão:** 3.0 • **Vigência:** 25/12/2026  
+#### 📜 TERMOS DE USO, POLÍTICA DE PRIVACIDADE (LGPD), CANCELAMENTO E REEMBOLSO (CDC) — ECONOMYCONTY
+**Versão:** 3.1 • **Vigência:** 27/12/2026  
 **Aplicativo:** EconomyContY • Inteligência Financeira & Patrimonial
 
 **Controlador e Canal de Privacidade / Encarregado (DPO — Art. 9º e Art. 41 da LGPD):**  
@@ -34,8 +34,8 @@ TERMO_ACEITE_LGPD_TEXTO = """
 
 ---
 
-**1. Avaliação, Elegibilidade (18+) e Vigência**  
-O EconomyContY disponibiliza acesso gratuito em avaliação (teste piloto até **31/12/2026** e período de avaliação gratuita de 7 dias a partir do lançamento comercial em **01/01/2027**), **exclusivamente para pessoas físicas maiores de 18 (dezoito) anos** (ou legalmente emancipadas). Não coletamos intencionalmente dados de menores de 18 anos. O aplicativo pode apresentar falhas ou indisponibilidades temporárias; **mantenha cópia própria dos seus arquivos e comprovantes originais**.
+**1. Contratação, Elegibilidade (18+) e Vigência**  
+O EconomyContY é uma plataforma de gestão financeira pessoal disponível mediante **contratação de plano pago** (Mensal, Anual ou VIP + Consultoria), ressalvados eventuais acessos promocionais, cortesias ou convites de teste piloto expressamente liberados pela Controladora. O uso é destinado **exclusivamente a pessoas físicas maiores de 18 (dezoito) anos** (ou legalmente emancipadas). Não coletamos intencionalmente dados de menores de 18 anos. O aplicativo pode passar por manutenções ou indisponibilidades temporárias; **mantenha cópia própria dos seus arquivos e comprovantes originais**.
 
 **2. Natureza do Serviço e Limitação de Responsabilidade**  
 Os indicadores, projeções de CDI/Selic, classificações automáticas e respostas da **Manu** (assistente virtual) têm caráter exclusivamente **educativo e organizacional**, **podem conter erros** e **não constituem recomendação de investimento (CVM), consultoria financeira/contábil/tributária individualizada nem declaração oficial de Imposto de Renda (RFB)**. Decisões financeiras, fiscais ou patrimoniais tomadas com base nos dados inseridos são de responsabilidade do usuário, que deve conferir valores e prazos em fontes oficiais.
@@ -76,10 +76,14 @@ Utilizamos **exclusivamente cookie técnico de autenticação** (`ec_com_session
 **8. Segurança da Informação e Incidentes (Art. 48 da LGPD)**  
 As senhas são armazenadas com **hash criptográfico Argon2id com salt único por usuário** (com migração automática das contas anteriores no próximo login), o tráfego ocorre sob **HTTPS/TLS** e cada conta acessa exclusivamente os próprios registros (`user_id`). **Adotamos medidas técnicas e administrativas de proteção, mas nenhum sistema é 100% isento de riscos.** **Não solicitamos senhas bancárias, tokens de banco, CVV ou número completo de cartão de crédito.** Em caso de incidente de segurança que possa acarretar risco ou dano relevante aos titulares, comunicaremos a **ANPD** e os titulares afetados em prazo razoável (Art. 48 da LGPD).
 
-**9. Planos Pagos, Cancelamento e Direito de Arrependimento (CDC)**  
-* **Transparência de preços:** os valores, prazos e benefícios de cada plano (Mensal, Anual ou VIP) são exibidos claramente antes da contratação na aba **👑 Planos**, com pagamento processado via **Asaas**.
-* **Direito de arrependimento (Art. 49 do CDC):** você pode desistir da contratação paga em até **7 (sete) dias corridos** contados da compra, solicitando reembolso integral pelo e-mail **fbconsulte@economyconty.com.br** ou WhatsApp **(61) 99610-4437**.
-* **Cancelamento de assinaturas recorrentes:** pode ser solicitado a qualquer momento antes da renovação do próximo ciclo, sem multa, mantendo-se o acesso até o fim do período já pago.
+**9. Planos Pagos, Política de Cancelamento e Reembolso (Art. 49 do CDC)**  
+* **Transparência e Liberação do Acesso:** os valores, prazos, periodicidade e benefícios de cada plano (Mensal, Anual ou VIP + Consultoria) são exibidos claramente antes da contratação. O acesso completo é liberado automaticamente após a confirmação do pagamento via **Asaas** (Pix ou Cartão na versão Web) ou **Google Play Billing** (no aplicativo Android).
+* **Garantia Incondicional / Direito de Arrependimento (7 dias corridos — Art. 49 do CDC):** você pode cancelar sua contratação e receber **reembolso integral (100% do valor pago)**, sem burocracia e sem necessidade de justificativa, se solicitar em até **7 (sete) dias corridos** contados da data da compra:
+  * **Compras na Web (Asaas):** solicite pelo e-mail **fbconsulte@economyconty.com.br** ou WhatsApp **(61) 99610-4437**, informando seu nome de usuário/e-mail cadastrado.
+  * **Compras no Android (Google Play):** solicite diretamente pela sua conta Google Play ou pelos nossos canais oficiais acima.
+* **Prazo de Estorno:** pagamentos via **Pix** são devolvidos em até **5 (cinco) dias úteis** para a conta de origem; pagamentos via **Cartão de Crédito** têm o estorno solicitado imediatamente junto ao gateway (**Asaas** ou **Google Play**) e creditado na fatura conforme o ciclo da administradora do cartão.
+* **Cancelamento Após 7 Dias (Sem Fidelidade e Sem Multa):** você pode cancelar a renovação do seu plano a qualquer momento, sem multa ou fidelidade, mantendo o acesso completo até o final do período já pago (sem cobrança no ciclo seguinte e sem estorno proporcional de ciclo já iniciado após o 7º dia, salvo disposição legal aplicável). No Android, o cancelamento da renovação é feito em **Google Play ➔ Foto do Perfil ➔ Pagamentos e assinaturas ➔ Assinaturas ➔ EconomyContY**.
+* **Regra Específica do Plano VIP + Consultoria Individual:** caso o cliente solicite o reembolso dentro dos 7 dias corridos **após** a sessão de consultoria individual já ter sido agendada e efetivamente prestada, o estorno observará a proporcionalidade dos serviços ainda não usufruídos, com total transparência prévia.
 
 **10. Prazo de Guarda, Portabilidade e Exclusão da Conta Inteira**  
 * **Dados da conta e registros financeiros:** mantidos enquanto a conta estiver ativa ou durante o período de avaliação, sendo eliminados do banco ativo imediatamente quando você solicitar a exclusão e removidos de eventuais backups/resíduos em **até 30 (trinta) dias** após o encerramento ou a exclusão da conta.
@@ -377,7 +381,7 @@ def verificar_bloqueio_tentativas(
         return False, 0
 
 
-def cadastrar_usuario(usuario, nome, email, senha, aceitou_termos=False, maior_18=False):
+def cadastrar_usuario(usuario, nome, email, senha, aceitou_termos=False, maior_18=False, dias_trial: int = 0):
     init_auth_db()
     usuario = usuario.strip().lower()
     email = email.strip().lower() if email else None
@@ -386,7 +390,7 @@ def cadastrar_usuario(usuario, nome, email, senha, aceitou_termos=False, maior_1
     if not maior_18:
         return False, "O uso do EconomyContY é exclusivo para maiores de 18 anos (ou legalmente emancipados). Marque a declaração de maioridade para continuar.", None
     if not aceitou_termos:
-        return False, "É obrigatório ler e marcar expressamente o aceite dos Termos de Uso e Aviso de Privacidade (LGPD) para criar sua conta.", None
+        return False, "É obrigatório ler e marcar expressamente o aceite dos Termos de Uso, Privacidade (LGPD) e Política de Cancelamento & Reembolso para criar sua conta.", None
     if len(usuario) < 3:
         return False, "O nome de usuário deve ter pelo menos 3 caracteres.", None
     if len(senha) < 6:
@@ -397,7 +401,12 @@ def cadastrar_usuario(usuario, nome, email, senha, aceitou_termos=False, maior_1
     c = conn.cursor()
     agora_dt = datetime.now()
     agora = agora_dt.strftime("%Y-%m-%d %H:%M:%S")
-    expira_trial = (agora_dt + timedelta(days=7)).strftime("%Y-%m-%d")
+    if int(dias_trial or 0) > 0:
+        plano_ini = f"Trial {int(dias_trial)} Dias"
+        expira_ini = (agora_dt + timedelta(days=int(dias_trial))).strftime("%Y-%m-%d")
+    else:
+        plano_ini = "Aguardando Assinatura"
+        expira_ini = ""
     
     user_id = None
     try:
@@ -407,7 +416,7 @@ def cadastrar_usuario(usuario, nome, email, senha, aceitou_termos=False, maior_1
                 aceite_termos_em, maior_18_em, termo_versao,
                 exige_termo_piloto, termo_piloto_assinado, plano_expira_em
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?)
-        ''', (usuario, email, nome, senha_hash, salt, "Trial 7 Dias", agora, agora, agora, TERMO_LGPD_VERSAO, expira_trial))
+        ''', (usuario, email, nome, senha_hash, salt, plano_ini, agora, agora, agora, TERMO_LGPD_VERSAO, expira_ini))
         user_id = c.lastrowid
         conn.commit()
     except DBIntegrityError as e:
@@ -420,7 +429,13 @@ def cadastrar_usuario(usuario, nome, email, senha, aceitou_termos=False, maior_1
         conn.close()
 
     registrar_evento_acesso("cadastro", user_id=user_id, identificador=usuario, detalhe=f"termo={TERMO_LGPD_VERSAO}")
-    return True, f"🎉 Conta criada com sucesso! Você ganhou 7 dias grátis (até {expira_trial}). Faça login para começar!", user_id
+    if int(dias_trial or 0) > 0:
+        return True, f"🎉 Conta criada com sucesso! Acesso promocional liberado até {expira_ini}. Faça login para começar!", user_id
+    return (
+        True,
+        "🎉 Conta criada com sucesso! Faça login e escolha seu plano para liberar o acesso imediato (garantia de cancelamento e reembolso integral em até 7 dias — Art. 49 do CDC).",
+        user_id,
+    )
 
 def verificar_credenciais(identificador, senha):
     init_auth_db()
@@ -1214,7 +1229,18 @@ def usuario_tem_acesso_ativo(user_id: int) -> dict:
             "plano_expira_em": exp_str,
         }
 
-    em_trial = ("trial" in plano.lower())
+    plano_low = plano.lower()
+    if plano_low in ("aguardando assinatura", "gratuito", "expirado") and (not exp_str or (dias_rest is not None and dias_rest < 0)):
+        return {
+            "liberado": False,
+            "em_trial": False,
+            "motivo": "plano_expirado" if plano_low == "expirado" else "aguardando_assinatura",
+            "plano": plano,
+            "dias_restantes": dias_rest,
+            "plano_expira_em": exp_str,
+        }
+
+    em_trial = ("trial" in plano_low)
     if exp_str and dias_rest is not None and dias_rest < 0:
         return {
             "liberado": False,
